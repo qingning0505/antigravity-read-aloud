@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""
-Standalone Desktop Floating GUI for Antigravity Read Aloud Studio (v2.1).
-Pure Python Tkinter (zero extra GUI dependencies).
-Features:
-  - Always-on-top toggle & compact floating toolbar mode
-  - All 6 TTS engines: Edge Neural, Windows OneCore, Kokoro Local, Gemini Studio, Google, SAPI
-  - Dynamic voice picker per engine
-  - Debounced live Speed (0.5x - 2.0x) and Pitch (-50Hz - +50Hz) sliders
-  - Per-reply playback list from Antigravity's latest conversation
-  - One-click Play Latest Reply, Play Clipboard, Stop, Preview Voice
-"""
+"""Standalone desktop floating window for Antigravity Read Aloud Studio (Tkinter)."""
 
 from __future__ import annotations
 
@@ -22,35 +12,108 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tts_engine  # noqa: E402
 
-BG = "#14161a"
-BG2 = "#1c1f26"
-BG3 = "#252933"
-FG = "#eceff4"
-FG2 = "#9aa4b2"
-ACCENT = "#4c8bf5"
-OK = "#22c55e"
-DANGER = "#ef4444"
+# Antigravity / Google Material Dark palette
+BG = "#131314"
+SURFACE = "#1e1f20"
+SURFACE2 = "#282a2c"
+BORDER = "#333537"
+FG = "#e3e3e3"
+FG2 = "#9aa0a6"
+ACCENT = "#8ab4f8"
+ACCENT_FG = "#131314"
+OK = "#81c995"
+DANGER = "#f28b82"
 
-ENGINE_LABELS = [
-    ("auto", "Auto 智能"),
-    ("edge", "Edge 神经"),
-    ("onecore", "OneCore 极速"),
-    ("kokoro", "Kokoro 本地"),
-    ("gemini", "Gemini 云端"),
-    ("google", "Google"),
-    ("sapi", "SAPI"),
-]
+PITCH_ENGINES = {"edge", "onecore", "sapi"}
+
+I18N = {
+    "zh-CN": {
+        "title": "Read Aloud · 语音朗读",
+        "ready": "就绪",
+        "playing": "朗读中",
+        "stopped": "已停止",
+        "compact": "精简",
+        "expand": "展开",
+        "pin": "置顶",
+        "latest": "最新回复",
+        "clipboard": "剪贴板",
+        "stop": "停止",
+        "preview": "试听",
+        "engine": "引擎",
+        "voice": "音色",
+        "googleLang": "语言",
+        "speed": "语速",
+        "pitch": "音高",
+        "autoRead": "自动朗读",
+        "interrupt": "新消息打断",
+        "skipCode": "跳过代码块",
+        "saveKey": "保存",
+        "keySaved": "Gemini Key 已保存",
+        "replies": "本对话回复",
+        "readSelected": "朗读选中",
+        "refresh": "刷新",
+        "noReplies": "暂无可朗读回复",
+        "emptyClip": "剪贴板为空",
+        "systemDefault": "系统默认",
+        "auto": "自动",
+        "charsUnit": "字",
+        "sample": "你好，这是语音朗读试听，当前音色与语速设置已生效。",
+    },
+    "en": {
+        "title": "Read Aloud",
+        "ready": "Ready",
+        "playing": "Playing",
+        "stopped": "Stopped",
+        "compact": "Compact",
+        "expand": "Expand",
+        "pin": "Pin",
+        "latest": "Latest",
+        "clipboard": "Clipboard",
+        "stop": "Stop",
+        "preview": "Preview",
+        "engine": "Engine",
+        "voice": "Voice",
+        "googleLang": "Language",
+        "speed": "Speed",
+        "pitch": "Pitch",
+        "autoRead": "Auto-read",
+        "interrupt": "Interrupt",
+        "skipCode": "Skip code",
+        "saveKey": "Save",
+        "keySaved": "Gemini Key saved",
+        "replies": "Replies",
+        "readSelected": "Read",
+        "refresh": "Refresh",
+        "noReplies": "No replies available",
+        "emptyClip": "Clipboard is empty",
+        "systemDefault": "System default",
+        "auto": "Auto",
+        "charsUnit": " chars",
+        "sample": "Hello, this is a Read Aloud voice preview with your current settings.",
+    },
+}
+
+ENGINE_IDS = ["auto", "edge", "onecore", "kokoro", "gemini", "google", "sapi"]
+ENGINE_NAMES = {
+    "edge": "Edge",
+    "onecore": "OneCore",
+    "kokoro": "Kokoro",
+    "gemini": "Gemini",
+    "google": "Google",
+    "sapi": "SAPI",
+}
 
 
 class ReadAloudApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Antigravity Read Aloud Studio")
-        self.configure(bg=BG)
-        self.geometry("490x710")
-        self.minsize(370, 56)
-
         self.cfg = tts_engine.load_config()
+        self.lang = tts_engine.resolve_ui_lang(self.cfg)
+        self.title(self._t("title"))
+        self.configure(bg=BG)
+        self.geometry("460x680")
+        self.minsize(360, 56)
+
         self.onecore_voices: list[dict[str, str]] = []
         self.sapi_voices: list[dict[str, str]] = []
         self.replies: list[dict] = []
@@ -61,7 +124,7 @@ class ReadAloudApp(tk.Tk):
 
         self.engine_var = tk.StringVar(value=str(self.cfg.get("engine", "auto")))
         self.voice_var = tk.StringVar(value="")
-        self.speed_var = tk.DoubleVar(value=float(self.cfg.get("speed", 1.0)))
+        self.speed_var = tk.DoubleVar(value=float(self.cfg.get("speed", 1.05)))
         self.pitch_var = tk.IntVar(value=int(self.cfg.get("pitch", 0)))
         self.auto_read_var = tk.BooleanVar(value=bool(self.cfg.get("autoRead", True)))
         self.stop_turn_var = tk.BooleanVar(value=bool(self.cfg.get("stopOnNewTurn", True)))
@@ -76,35 +139,29 @@ class ReadAloudApp(tk.Tk):
         self._load_async_data()
         self._poll_status()
 
+    def _t(self, key: str) -> str:
+        return I18N.get(self.lang, I18N["en"]).get(key, key)
+
+    def _eng_label(self, eid: str) -> str:
+        return self._t("auto") if eid == "auto" else ENGINE_NAMES.get(eid, eid)
+
+    def _voice_label(self, item: dict[str, str]) -> str:
+        if self.lang == "en" and item.get("labelEn"):
+            return item["labelEn"]
+        return item.get("label") or item["id"]
+
     def _setup_style(self) -> None:
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure("TFrame", background=BG)
-        style.configure("Card.TFrame", background=BG2)
-        style.configure("TLabel", background=BG, foreground=FG, font=("Segoe UI", 9))
-        style.configure("Card.TLabel", background=BG2, foreground=FG, font=("Segoe UI", 9))
-        style.configure("Muted.TLabel", background=BG2, foreground=FG2, font=("Segoe UI", 8))
-        style.configure("Title.TLabel", background=BG2, foreground=FG, font=("Segoe UI", 10, "bold"))
-        style.configure(
-            "TCombobox",
-            fieldbackground=BG3,
-            background=BG3,
-            foreground=FG,
-            arrowcolor=FG,
-        )
-        style.map("TCombobox", fieldbackground=[("readonly", BG3)], foreground=[("readonly", FG)])
-        style.configure(
-            "TCheckbutton",
-            background=BG2,
-            foreground=FG,
-            font=("Segoe UI", 9),
-        )
-        style.map("TCheckbutton", background=[("active", BG2)])
+        style.configure("TCombobox", fieldbackground=SURFACE2, background=SURFACE2, foreground=FG, arrowcolor=FG)
+        style.map("TCombobox", fieldbackground=[("readonly", SURFACE2)], foreground=[("readonly", FG)])
+        style.configure("TCheckbutton", background=SURFACE, foreground=FG, font=("Segoe UI", 9))
+        style.map("TCheckbutton", background=[("active", SURFACE)])
 
-    def _btn(self, parent, text, cmd, bg=BG3, fg=FG, padx=10, pady=5) -> tk.Button:
+    def _btn(self, parent, text, cmd, bg=SURFACE2, fg=FG, padx=10, pady=4) -> tk.Button:
         return tk.Button(
             parent,
             text=text,
@@ -112,7 +169,7 @@ class ReadAloudApp(tk.Tk):
             bg=bg,
             fg=fg,
             activebackground=ACCENT,
-            activeforeground="#ffffff",
+            activeforeground=ACCENT_FG,
             relief="flat",
             bd=0,
             padx=padx,
@@ -122,152 +179,121 @@ class ReadAloudApp(tk.Tk):
         )
 
     def _build_ui(self) -> None:
-        # Compact floating bar (always visible at top)
-        self.bar = tk.Frame(self, bg=BG2, padx=8, pady=7, highlightbackground="#2d3340", highlightthickness=1)
-        self.bar.pack(fill="x", padx=8, pady=(8, 4))
+        self.bar = tk.Frame(self, bg=SURFACE, padx=10, pady=8, highlightbackground=BORDER, highlightthickness=1)
+        self.bar.pack(fill="x", padx=10, pady=(10, 6))
 
-        top_row = tk.Frame(self.bar, bg=BG2)
+        top_row = tk.Frame(self.bar, bg=SURFACE)
         top_row.pack(fill="x")
 
-        self.status_lbl = tk.Label(top_row, text="● 就绪", bg=BG2, fg=FG2, font=("Segoe UI", 9, "bold"))
+        self.status_lbl = tk.Label(top_row, text=self._t("ready"), bg=SURFACE, fg=FG2, font=("Segoe UI", 9, "bold"))
         self.status_lbl.pack(side="left")
 
-        self.compact_btn = self._btn(top_row, "⊟ 精简", self._toggle_compact, padx=7, pady=2)
+        self.compact_btn = self._btn(top_row, self._t("compact"), self._toggle_compact, padx=8, pady=2)
         self.compact_btn.pack(side="right", padx=(4, 0))
 
-        self.pin_btn = self._btn(top_row, "📌 置顶", self._toggle_topmost, bg="#20324d", fg=ACCENT, padx=7, pady=2)
+        self.pin_btn = self._btn(top_row, self._t("pin"), self._toggle_topmost, bg="#243447", fg=ACCENT, padx=8, pady=2)
         self.pin_btn.pack(side="right")
 
-        btn_row = tk.Frame(self.bar, bg=BG2)
-        btn_row.pack(fill="x", pady=(6, 0))
+        btn_row = tk.Frame(self.bar, bg=SURFACE)
+        btn_row.pack(fill="x", pady=(8, 0))
 
-        self._btn(btn_row, "▶ 最新回复", self._play_latest, bg=ACCENT, fg="#ffffff", padx=10, pady=4).pack(side="left", padx=(0, 5))
-        self._btn(btn_row, "📋 剪贴板", self._play_clipboard, padx=9, pady=4).pack(side="left", padx=(0, 5))
-        self._btn(btn_row, "⏹ 停止", self._stop, bg="#3b1d22", fg=DANGER, padx=9, pady=4).pack(side="left", padx=(0, 5))
-        self._btn(btn_row, "🔊 试听", self._preview, padx=9, pady=4).pack(side="left")
+        self._btn(btn_row, f"▶ {self._t('latest')}", self._play_latest, bg=ACCENT, fg=ACCENT_FG).pack(side="left", padx=(0, 5))
+        self._btn(btn_row, self._t("clipboard"), self._play_clipboard).pack(side="left", padx=(0, 5))
+        self._btn(btn_row, f"■ {self._t('stop')}", self._stop, bg="#362223", fg=DANGER).pack(side="left", padx=(0, 5))
+        self._btn(btn_row, self._t("preview"), self._preview).pack(side="left")
 
-        # Expandable main body
         self.body = tk.Frame(self, bg=BG)
-        self.body.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        self.body.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
-        # --- Engine & Voice Card ---
-        eng_card = tk.Frame(self.body, bg=BG2, padx=10, pady=9, highlightbackground="#2d3340", highlightthickness=1)
+        eng_card = tk.Frame(self.body, bg=SURFACE, padx=10, pady=9, highlightbackground=BORDER, highlightthickness=1)
         eng_card.pack(fill="x", pady=(0, 6))
 
-        tk.Label(eng_card, text="语音引擎与音色", bg=BG2, fg=FG, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(eng_card, text=self._t("engine"), bg=SURFACE, fg=FG2, font=("Segoe UI", 8, "bold")).pack(anchor="w")
 
-        eng_row = tk.Frame(eng_card, bg=BG2)
-        eng_row.pack(fill="x", pady=(6, 6))
+        eng_row = tk.Frame(eng_card, bg=SURFACE)
+        eng_row.pack(fill="x", pady=(6, 8))
         for col in range(4):
             eng_row.columnconfigure(col, weight=1)
         self.engine_buttons: dict[str, tk.Button] = {}
-        for idx, (eid, elabel) in enumerate(ENGINE_LABELS):
+        for idx, eid in enumerate(ENGINE_IDS):
             r, c = divmod(idx, 4)
-            b = self._btn(eng_row, elabel, lambda e=eid: self._select_engine(e), padx=6, pady=4)
+            b = self._btn(eng_row, self._eng_label(eid), lambda e=eid: self._select_engine(e), padx=6, pady=4)
             b.grid(row=r, column=c, sticky="ew", padx=(0, 4 if c < 3 else 0), pady=(0, 4 if r == 0 else 0))
             self.engine_buttons[eid] = b
 
-        voice_row = tk.Frame(eng_card, bg=BG2)
+        voice_row = tk.Frame(eng_card, bg=SURFACE)
         voice_row.pack(fill="x")
-        self.voice_title_lbl = tk.Label(voice_row, text="音色：", bg=BG2, fg=FG2, font=("Segoe UI", 9))
+        self.voice_title_lbl = tk.Label(voice_row, text=self._t("voice"), bg=SURFACE, fg=FG2, font=("Segoe UI", 9))
         self.voice_title_lbl.pack(side="left")
         self.voice_combo = ttk.Combobox(voice_row, textvariable=self.voice_var, state="readonly")
-        self.voice_combo.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.voice_combo.pack(side="left", fill="x", expand=True, padx=(8, 0))
         self.voice_combo.bind("<<ComboboxSelected>>", self._on_voice_change)
 
-        # --- Speed & Pitch Sliders Card ---
-        sl_card = tk.Frame(self.body, bg=BG2, padx=10, pady=9, highlightbackground="#2d3340", highlightthickness=1)
+        sl_card = tk.Frame(self.body, bg=SURFACE, padx=10, pady=9, highlightbackground=BORDER, highlightthickness=1)
         sl_card.pack(fill="x", pady=(0, 6))
 
-        sp_head = tk.Frame(sl_card, bg=BG2)
+        sp_head = tk.Frame(sl_card, bg=SURFACE)
         sp_head.pack(fill="x")
-        tk.Label(sp_head, text="语速 (Speed)", bg=BG2, fg=FG, font=("Segoe UI", 9, "bold")).pack(side="left")
-        self.speed_lbl = tk.Label(sp_head, text=f"{self.speed_var.get():.2f}x", bg=BG2, fg=ACCENT, font=("Segoe UI", 9, "bold"))
+        tk.Label(sp_head, text=self._t("speed"), bg=SURFACE, fg=FG2, font=("Segoe UI", 9)).pack(side="left")
+        self.speed_lbl = tk.Label(sp_head, text=f"{self.speed_var.get():.2f}x", bg=SURFACE, fg=FG, font=("Segoe UI", 9, "bold"))
         self.speed_lbl.pack(side="right")
 
-        sp_scale = tk.Scale(
-            sl_card,
-            from_=0.5,
-            to=2.0,
-            resolution=0.05,
-            orient="horizontal",
-            variable=self.speed_var,
-            command=self._on_speed_slide,
-            bg=BG2,
-            fg=FG,
-            troughcolor=BG3,
-            activebackground=ACCENT,
-            highlightthickness=0,
-            showvalue=False,
-        )
-        sp_scale.pack(fill="x", pady=(2, 6))
+        tk.Scale(
+            sl_card, from_=0.5, to=2.0, resolution=0.05, orient="horizontal",
+            variable=self.speed_var, command=self._on_speed_slide,
+            bg=SURFACE, fg=FG, troughcolor=SURFACE2, activebackground=ACCENT,
+            highlightthickness=0, showvalue=False,
+        ).pack(fill="x", pady=(2, 4))
 
-        pt_head = tk.Frame(sl_card, bg=BG2)
-        pt_head.pack(fill="x")
-        tk.Label(pt_head, text="音高 (Pitch · Edge / OneCore / SAPI)", bg=BG2, fg=FG, font=("Segoe UI", 9, "bold")).pack(side="left")
-        self.pitch_lbl = tk.Label(pt_head, text=f"{self.pitch_var.get():+d} Hz", bg=BG2, fg=ACCENT, font=("Segoe UI", 9, "bold"))
+        self.pitch_frame = tk.Frame(sl_card, bg=SURFACE)
+        pt_head = tk.Frame(self.pitch_frame, bg=SURFACE)
+        pt_head.pack(fill="x", pady=(4, 0))
+        tk.Label(pt_head, text=self._t("pitch"), bg=SURFACE, fg=FG2, font=("Segoe UI", 9)).pack(side="left")
+        self.pitch_lbl = tk.Label(pt_head, text=f"{self.pitch_var.get():+d} Hz", bg=SURFACE, fg=FG, font=("Segoe UI", 9, "bold"))
         self.pitch_lbl.pack(side="right")
+        tk.Scale(
+            self.pitch_frame, from_=-50, to=50, resolution=1, orient="horizontal",
+            variable=self.pitch_var, command=self._on_pitch_slide,
+            bg=SURFACE, fg=FG, troughcolor=SURFACE2, activebackground=ACCENT,
+            highlightthickness=0, showvalue=False,
+        ).pack(fill="x", pady=(2, 2))
 
-        pt_scale = tk.Scale(
-            sl_card,
-            from_=-50,
-            to=50,
-            resolution=1,
-            orient="horizontal",
-            variable=self.pitch_var,
-            command=self._on_pitch_slide,
-            bg=BG2,
-            fg=FG,
-            troughcolor=BG3,
-            activebackground=ACCENT,
-            highlightthickness=0,
-            showvalue=False,
-        )
-        pt_scale.pack(fill="x", pady=(2, 4))
-
-        # --- Toggles & Gemini Key Card ---
-        opt_card = tk.Frame(self.body, bg=BG2, padx=10, pady=8, highlightbackground="#2d3340", highlightthickness=1)
+        opt_card = tk.Frame(self.body, bg=SURFACE, padx=10, pady=8, highlightbackground=BORDER, highlightthickness=1)
         opt_card.pack(fill="x", pady=(0, 6))
 
-        chk_row = tk.Frame(opt_card, bg=BG2)
+        chk_row = tk.Frame(opt_card, bg=SURFACE)
         chk_row.pack(fill="x")
-        ttk.Checkbutton(chk_row, text="自动朗读回复", variable=self.auto_read_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
-        ttk.Checkbutton(chk_row, text="新消息打断", variable=self.stop_turn_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
-        ttk.Checkbutton(chk_row, text="跳过代码块", variable=self.skip_code_var, command=self._save_toggles).pack(side="left")
+        ttk.Checkbutton(chk_row, text=self._t("autoRead"), variable=self.auto_read_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(chk_row, text=self._t("interrupt"), variable=self.stop_turn_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(chk_row, text=self._t("skipCode"), variable=self.skip_code_var, command=self._save_toggles).pack(side="left")
 
-        key_row = tk.Frame(opt_card, bg=BG2)
-        key_row.pack(fill="x", pady=(7, 0))
-        tk.Label(key_row, text="Gemini Key:", bg=BG2, fg=FG2, font=("Segoe UI", 9)).pack(side="left")
-        key_entry = tk.Entry(key_row, textvariable=self.gemini_key_var, show="*", bg=BG3, fg=FG, insertbackground=FG, relief="flat")
-        key_entry.pack(side="left", fill="x", expand=True, padx=6, ipady=3)
-        self._btn(key_row, "保存 Key", self._save_gemini_key, padx=8, pady=2).pack(side="right")
+        key_row = tk.Frame(opt_card, bg=SURFACE)
+        key_row.pack(fill="x", pady=(8, 0))
+        tk.Label(key_row, text="Gemini Key", bg=SURFACE, fg=FG2, font=("Segoe UI", 9)).pack(side="left")
+        tk.Entry(
+            key_row, textvariable=self.gemini_key_var, show="*",
+            bg=SURFACE2, fg=FG, insertbackground=FG, relief="flat",
+        ).pack(side="left", fill="x", expand=True, padx=8, ipady=3)
+        self._btn(key_row, self._t("saveKey"), self._save_gemini_key, padx=8, pady=2).pack(side="right")
 
-        # --- Per-Reply List Card ---
-        rep_card = tk.Frame(self.body, bg=BG2, padx=10, pady=8, highlightbackground="#2d3340", highlightthickness=1)
+        rep_card = tk.Frame(self.body, bg=SURFACE, padx=10, pady=8, highlightbackground=BORDER, highlightthickness=1)
         rep_card.pack(fill="both", expand=True)
 
-        rep_head = tk.Frame(rep_card, bg=BG2)
-        rep_head.pack(fill="x", pady=(0, 5))
-        tk.Label(rep_head, text="本对话每轮回复（双击或点击朗读）", bg=BG2, fg=FG, font=("Segoe UI", 9, "bold")).pack(side="left")
-        self._btn(rep_head, "🔄 刷新", self._refresh_replies, padx=7, pady=2).pack(side="right")
-        self._btn(rep_head, "▶ 朗读选中", self._play_selected_reply, bg=ACCENT, fg="#ffffff", padx=8, pady=2).pack(side="right", padx=(0, 5))
+        rep_head = tk.Frame(rep_card, bg=SURFACE)
+        rep_head.pack(fill="x", pady=(0, 6))
+        tk.Label(rep_head, text=self._t("replies"), bg=SURFACE, fg=FG2, font=("Segoe UI", 9, "bold")).pack(side="left")
+        self._btn(rep_head, self._t("refresh"), self._refresh_replies, padx=8, pady=2).pack(side="right")
+        self._btn(rep_head, f"▶ {self._t('readSelected')}", self._play_selected_reply, bg=ACCENT, fg=ACCENT_FG, padx=8, pady=2).pack(side="right", padx=(0, 5))
 
-        list_wrap = tk.Frame(rep_card, bg=BG2)
+        list_wrap = tk.Frame(rep_card, bg=SURFACE)
         list_wrap.pack(fill="both", expand=True)
 
-        scrollbar = tk.Scrollbar(list_wrap, bg=BG3)
+        scrollbar = tk.Scrollbar(list_wrap, bg=SURFACE2)
         scrollbar.pack(side="right", fill="y")
 
         self.reply_listbox = tk.Listbox(
-            list_wrap,
-            bg=BG3,
-            fg=FG,
-            selectbackground=ACCENT,
-            selectforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            highlightthickness=0,
-            font=("Segoe UI", 9),
+            list_wrap, bg=SURFACE2, fg=FG, selectbackground=ACCENT, selectforeground=ACCENT_FG,
+            relief="flat", bd=0, highlightthickness=0, font=("Segoe UI", 9),
             yscrollcommand=scrollbar.set,
         )
         self.reply_listbox.pack(side="left", fill="both", expand=True)
@@ -303,22 +329,22 @@ class ReadAloudApp(tk.Tk):
         self.replies = data.get("replies", [])
         self.reply_listbox.delete(0, "end")
         for r in self.replies:
-            snippet = r.get("preview", "").replace("\n", " ")[:70]
-            self.reply_listbox.insert("end", f" #{r['turn']} [{r.get('time', '')}] ({r['charCount']}字)  {snippet}")
+            snippet = r.get("preview", "").replace("\n", " ")[:68]
+            self.reply_listbox.insert("end", f" #{r['turn']} [{r.get('time', '')}] ({r['charCount']}{self._t('charsUnit')})  {snippet}")
 
     def _refresh_engine_buttons(self) -> None:
         cur = self.engine_var.get()
         for eid, btn in self.engine_buttons.items():
             if eid == cur:
-                btn.configure(bg=ACCENT, fg="#ffffff")
+                btn.configure(bg=ACCENT, fg=ACCENT_FG)
             else:
-                btn.configure(bg=BG3, fg=FG)
+                btn.configure(bg=SURFACE2, fg=FG)
 
     def _apply_patch(self, patch: dict) -> None:
         try:
             self.cfg = tts_engine.apply_config_patch(patch)
         except Exception as e:
-            self.status_lbl.configure(text=f"保存失败: {e}", fg=DANGER)
+            self.status_lbl.configure(text=str(e), fg=DANGER)
 
     def _select_engine(self, engine_id: str) -> None:
         self.engine_var.set(engine_id)
@@ -330,35 +356,40 @@ class ReadAloudApp(tk.Tk):
         eff = tts_engine.get_effective_engine(self.cfg)
         self._voice_id_map.clear()
 
+        if eff in PITCH_ENGINES:
+            self.pitch_frame.pack(fill="x")
+        else:
+            self.pitch_frame.pack_forget()
+
         if eff == "edge":
-            self.voice_title_lbl.configure(text="Edge 音色：")
+            self.voice_title_lbl.configure(text=self._t("voice"))
             items = tts_engine.EDGE_VOICES
             cur_id = str(self.cfg.get("edgeVoice") or "zh-CN-XiaoxiaoNeural")
         elif eff == "onecore":
-            self.voice_title_lbl.configure(text="OneCore 音色：")
+            self.voice_title_lbl.configure(text=self._t("voice"))
             items = self.onecore_voices or [{"id": "Microsoft Yaoyao", "label": "Microsoft Yaoyao (zh-CN)"}]
             cur_id = str(self.cfg.get("onecoreVoice") or "Microsoft Yaoyao")
         elif eff == "kokoro":
-            self.voice_title_lbl.configure(text="Kokoro 音色：")
+            self.voice_title_lbl.configure(text=self._t("voice"))
             items = tts_engine.KOKORO_VOICES
             cur_id = str(self.cfg.get("kokoroVoice") or "45")
         elif eff == "gemini":
-            self.voice_title_lbl.configure(text="Gemini 音色：")
+            self.voice_title_lbl.configure(text=self._t("voice"))
             items = tts_engine.GEMINI_PREBUILT_VOICES
             cur_id = str(self.cfg.get("geminiVoice") or "Kore")
         elif eff == "google":
-            self.voice_title_lbl.configure(text="Google 语言：")
+            self.voice_title_lbl.configure(text=self._t("googleLang"))
             items = tts_engine.GOOGLE_LANGS
             cur_id = str(self.cfg.get("googleLang") or "auto")
         else:
-            self.voice_title_lbl.configure(text="SAPI 音色：")
-            items = [{"id": "", "label": "系统默认语音"}] + self.sapi_voices
+            self.voice_title_lbl.configure(text=self._t("voice"))
+            items = [{"id": "", "label": self._t("systemDefault")}] + self.sapi_voices
             cur_id = str(self.cfg.get("sapiVoice") or "")
 
         labels = []
         selected_label = ""
         for item in items:
-            lbl = item.get("label") or item["id"]
+            lbl = self._voice_label(item)
             self._voice_id_map[lbl] = item["id"]
             labels.append(lbl)
             if item["id"] == cur_id:
@@ -410,31 +441,31 @@ class ReadAloudApp(tk.Tk):
             return
         self._apply_patch({"geminiApiKey": key})
         self.gemini_key_var.set("")
-        self.status_lbl.configure(text="✓ Gemini Key 已保存", fg=OK)
+        self.status_lbl.configure(text=self._t("keySaved"), fg=OK)
 
     def _toggle_topmost(self) -> None:
         val = not self.always_on_top.get()
         self.always_on_top.set(val)
         self.attributes("-topmost", val)
-        self.pin_btn.configure(bg="#20324d" if val else BG3, fg=ACCENT if val else FG2)
+        self.pin_btn.configure(bg="#243447" if val else SURFACE2, fg=ACCENT if val else FG2)
 
     def _toggle_compact(self) -> None:
         self.compact_mode = not self.compact_mode
         if self.compact_mode:
             self.body.pack_forget()
-            self.geometry("390x92")
-            self.compact_btn.configure(text="⊞ 展开")
+            self.geometry("380x90")
+            self.compact_btn.configure(text=self._t("expand"))
         else:
-            self.body.pack(fill="both", expand=True, padx=8, pady=(2, 8))
-            self.geometry("490x710")
-            self.compact_btn.configure(text="⊟ 精简")
+            self.body.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+            self.geometry("460x680")
+            self.compact_btn.configure(text=self._t("compact"))
 
     def _play_latest(self) -> None:
         self._refresh_replies()
         data = tts_engine.get_conversation_replies(self.active_conv_id, limit=1)
         reps = data.get("replies", [])
         if not reps:
-            self.status_lbl.configure(text="暂无可朗读回复", fg=DANGER)
+            self.status_lbl.configure(text=self._t("noReplies"), fg=DANGER)
             return
         r = reps[0]
         self.cfg = tts_engine.load_config()
@@ -467,7 +498,7 @@ class ReadAloudApp(tk.Tk):
     def _play_clipboard(self) -> None:
         txt = tts_engine.get_clipboard_text().strip()
         if not txt:
-            self.status_lbl.configure(text="剪贴板为空", fg=DANGER)
+            self.status_lbl.configure(text=self._t("emptyClip"), fg=DANGER)
             return
         self.cfg = tts_engine.load_config()
         cleaned = tts_engine.clean_markdown_for_speech(
@@ -480,26 +511,22 @@ class ReadAloudApp(tk.Tk):
 
     def _preview(self) -> None:
         tts_engine.mark_manual_action()
-        tts_engine.spawn_detached_worker(
-            "你好，这是 Antigravity 朗读控制台的试听语音，当前语速与音高设置已生效。",
-            raw=True,
-        )
+        tts_engine.spawn_detached_worker(self._t("sample"), raw=True)
 
     def _stop(self) -> None:
         tts_engine.mark_manual_action()
         tts_engine.stop_playback()
-        self.status_lbl.configure(text="● 已停止", fg=FG2)
+        self.status_lbl.configure(text=self._t("stopped"), fg=FG2)
 
     def _poll_status(self) -> None:
         st = tts_engine.get_playback_status()
         if st.get("playing"):
-            eng = st.get("engine", "")
-            v = st.get("voice", "")
-            self.status_lbl.configure(text=f"🔊 朗读中 ({eng} · {v})", fg=OK)
+            eng = self._eng_label(st.get("engine", ""))
+            self.status_lbl.configure(text=f"● {self._t('playing')} · {eng}", fg=ACCENT)
         else:
             self.cfg = tts_engine.load_config()
-            eff = tts_engine.get_effective_engine(self.cfg)
-            self.status_lbl.configure(text=f"● 就绪 · {eff}", fg=FG2)
+            eff = self._eng_label(tts_engine.get_effective_engine(self.cfg))
+            self.status_lbl.configure(text=f"● {self._t('ready')} · {eff}", fg=FG2)
         self.after(900, self._poll_status)
 
 

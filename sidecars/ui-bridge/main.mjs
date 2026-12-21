@@ -60,13 +60,18 @@ function isPidAlive(pid) {
   }
 }
 
-function acquireSingleInstance() {
+async function acquireSingleInstance() {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   if (fs.existsSync(SIDECAR_PID)) {
     const oldPid = Number(fs.readFileSync(SIDECAR_PID, "utf8").trim());
     if (oldPid && oldPid !== process.pid && isPidAlive(oldPid)) {
       if (process.argv.includes("--replace")) {
         try { process.kill(oldPid, "SIGTERM"); } catch {}
+        // Wait briefly for the previous instance to finish dispose() before taking over
+        const deadline = Date.now() + 900;
+        while (Date.now() < deadline && isPidAlive(oldPid)) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
       } else {
         log(`Another ui-bridge instance is already running (pid=${oldPid}); exiting.`);
         process.exit(0);
@@ -78,15 +83,8 @@ function acquireSingleInstance() {
 
 function getDevToolsPortFile() {
   if (process.env.ANTIGRAVITY_CDP_PORT_FILE) return process.env.ANTIGRAVITY_CDP_PORT_FILE;
-  if (process.platform === "win32") {
-    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-    return path.join(appData, "Antigravity", "DevToolsActivePort");
-  }
-  if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support", "Antigravity", "DevToolsActivePort");
-  }
-  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(xdg, "Antigravity", "DevToolsActivePort");
+  const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+  return path.join(appData, "Antigravity", "DevToolsActivePort");
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +339,9 @@ async function attachToTarget(target) {
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source }).catch(() => {});
     await client.send("Runtime.evaluate", { expression: source });
     log(`Attached UI bridge to target ${target.id} (${target.title || target.url})`);
+    // Push fresh playback status immediately upon attaching
+    lastStatusJson = "";
+    void broadcastStatus();
   } catch (err) {
     log(`Failed attaching to ${target.id}: ${err.message}`);
     client.close();
@@ -367,30 +368,37 @@ function isAntigravityMainTarget(t) {
   return true;
 }
 
-async function pollCdpTargets() {
-  if (shuttingDown) return;
-  const portFile = getDevToolsPortFile();
-  if (!fs.existsSync(portFile)) return;
-  let port = 0;
-  try {
-    const lines = fs.readFileSync(portFile, "utf8").trim().split(/\r?\n/);
-    port = Number(lines[0]);
-  } catch {
-    return;
-  }
-  if (!port || port < 1 || port > 65535) return;
+let pollingTargets = false;
 
+async function pollCdpTargets() {
+  if (shuttingDown || pollingTargets) return;
+  pollingTargets = true;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
-    const list = await res.json();
-    if (!Array.isArray(list)) return;
-    for (const target of list) {
-      if (isAntigravityMainTarget(target)) {
-        await attachToTarget(target);
-      }
+    const portFile = getDevToolsPortFile();
+    if (!fs.existsSync(portFile)) return;
+    let port = 0;
+    try {
+      const lines = fs.readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+      port = Number(lines[0]);
+    } catch {
+      return;
     }
-  } catch {
-    // Antigravity may be starting up or debug port closed; retry on next tick
+    if (!port || port < 1 || port > 65535) return;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+      const list = await res.json();
+      if (!Array.isArray(list)) return;
+      for (const target of list) {
+        if (isAntigravityMainTarget(target)) {
+          await attachToTarget(target);
+        }
+      }
+    } catch {
+      // Antigravity may be starting up or debug port closed; retry on next tick
+    }
+  } finally {
+    pollingTargets = false;
   }
 }
 
@@ -399,7 +407,11 @@ let statusTimer = null;
 
 async function broadcastStatus() {
   if (shuttingDown) return;
-  if (attachedTargets.size === 0) return;
+  if (attachedTargets.size === 0) {
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => void broadcastStatus(), 3000);
+    return;
+  }
   try {
     const st = await callDaemon("/state", "GET");
     const compact = {
@@ -409,6 +421,7 @@ async function broadcastStatus() {
       voice: st?.playback?.voice || "",
       effectiveEngine: st?.effectiveEngine || "",
       autoRead: Boolean(st?.config?.autoRead),
+      skipCodeBlocks: Boolean(st?.config?.skipCodeBlocks),
     };
     const serialized = JSON.stringify(compact);
     if (serialized !== lastStatusJson) {
@@ -428,15 +441,25 @@ async function broadcastStatus() {
   }
 }
 
-function cleanupAndExit() {
+async function cleanupAndExit() {
+  if (shuttingDown) return;
   shuttingDown = true;
   clearTimeout(daemonRestartTimer);
   clearTimeout(statusTimer);
+  const disposeCalls = [];
   for (const { client } of attachedTargets.values()) {
-    try {
-      void client.send("Runtime.evaluate", { expression: "globalThis.__raUiInject?.dispose?.()" }).catch(() => {});
-      client.close();
-    } catch {}
+    if (!client.closed) {
+      disposeCalls.push(
+        Promise.race([
+          client.send("Runtime.evaluate", { expression: "globalThis.__raUiInject?.dispose?.()" }).catch(() => {}),
+          new Promise((r) => setTimeout(r, 400)),
+        ]),
+      );
+    }
+  }
+  await Promise.allSettled(disposeCalls);
+  for (const { client } of attachedTargets.values()) {
+    try { client.close(); } catch {}
   }
   attachedTargets.clear();
   if (daemonChild && !daemonChild.killed) {
@@ -450,10 +473,10 @@ function cleanupAndExit() {
   process.exit(0);
 }
 
-process.on("SIGTERM", cleanupAndExit);
-process.on("SIGINT", cleanupAndExit);
+process.on("SIGTERM", () => void cleanupAndExit());
+process.on("SIGINT", () => void cleanupAndExit());
 
-acquireSingleInstance();
+await acquireSingleInstance();
 ensureDaemonRunning();
 void pollCdpTargets();
 setInterval(() => void pollCdpTargets(), 4000);

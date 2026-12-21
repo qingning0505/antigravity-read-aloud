@@ -73,6 +73,12 @@ class MarkdownCleaningAndChunkingTests(unittest.TestCase):
         self.assertIn("官网", cleaned)
         self.assertIn("此处省略一段代码", cleaned)
 
+    def test_english_code_block_omission_is_in_english(self) -> None:
+        md = "See the example:\n```python\na = 1\nb = 2\nprint(a + b)\n```\nDone."
+        cleaned = tts_engine.clean_markdown_for_speech(md, skip_code_blocks=True, max_chars=0)
+        self.assertIn("(code block omitted)", cleaned)
+        self.assertNotIn("此处省略", cleaned)
+
     def test_split_into_chunks_preserves_content(self) -> None:
         text = "第一句很短。第二句稍微长一点，包含逗号和分句，用来测试切分效果。第三句结尾！"
         chunks = tts_engine.split_into_chunks(text, max_len=25, first_max_len=10)
@@ -103,6 +109,14 @@ class AtomicConfigTests(unittest.TestCase):
                     tts_engine.apply_config_patch({"engine": "nonexistent"})
                 with self.assertRaises(ValueError):
                     tts_engine.apply_config_patch({"speed": "fast"})
+                with self.assertRaises(ValueError):
+                    tts_engine.apply_config_patch({"language": "xx-INVALID"})
+
+                # Language normalization
+                c3 = tts_engine.apply_config_patch({"language": "en-US"})
+                self.assertEqual(c3["language"], "en")
+                c4 = tts_engine.apply_config_patch({"language": "zh"})
+                self.assertEqual(c4["language"], "zh-CN")
 
 
 class BoundedPrefetchPipelineTests(unittest.TestCase):
@@ -162,6 +176,43 @@ class SecurityAndInjectionTests(unittest.TestCase):
         self.assertNotIn(".ra-gsym", ui_src)
         self.assertIn("createElementNS", ui_src)
         self.assertIn("__RA_BRIDGE_NONCE__", ui_src)
+        self.assertIn("border-radius: 9999px", ui_src)
+        self.assertIn("composer-pill", ui_src)
+        self.assertIn("ra-tooltip", ui_src)
+
+        logo_src = (REPO_ROOT / "assets" / "logo.svg").read_text(encoding="utf-8")
+        self.assertIn("#9AA0A6", logo_src)
+        self.assertNotIn("linearGradient", logo_src)
+
+        # Verify i18n dictionary key parity in ui-inject.js and mcp/src/studio.js
+        i18n_check = r"""
+        import fs from 'node:fs';
+        for (const p of process.argv.slice(1)) {
+          const src = fs.readFileSync(p, 'utf8');
+          const m = src.match(/const I18N = (\{[\s\S]*?\n\s*\});/);
+          if (!m) { console.error('No I18N in', p); process.exit(2); }
+          const obj = new Function('return ' + m[1])();
+          const zh = Object.keys(obj['zh-CN'] || {}).sort();
+          const en = Object.keys(obj.en || {}).sort();
+          if (JSON.stringify(zh) !== JSON.stringify(en)) {
+            console.error('I18N mismatch in', p, { zhOnly: zh.filter(k => !en.includes(k)), enOnly: en.filter(k => !zh.includes(k)) });
+            process.exit(1);
+          }
+        }
+        """
+        i18n_res = subprocess.run(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                i18n_check,
+                str(REPO_ROOT / "sidecars" / "ui-bridge" / "ui-inject.js"),
+                str(REPO_ROOT / "mcp" / "src" / "studio.js"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(i18n_res.returncode, 0, msg=i18n_res.stderr)
 
         # Verify main.mjs target filter logic directly via node
         js_check = r"""

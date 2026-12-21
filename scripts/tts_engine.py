@@ -55,7 +55,8 @@ ALLOWED_CONFIG_KEYS = {
     "kokoroModelDir", "kokoroVoice", "onecoreVoice",
     "edgeVoice", "geminiApiKey", "geminiModels", "geminiVoice",
     "geminiStylePrompt", "googleLang", "sapiVoice", "speed",
-    "pitch", "skipCodeBlocks", "maxChars", "minChars", "requestTimeoutSeconds",
+    "pitch", "skipCodeBlocks", "skipInlineTech", "skipUrlsAndPaths",
+    "skipParentheticals", "skipTables", "maxChars", "minChars", "requestTimeoutSeconds",
 }
 
 DEFAULT_KOKORO_CANDIDATES = [
@@ -86,6 +87,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "speed": 1.05,
     "pitch": 0,
     "skipCodeBlocks": True,
+    "skipInlineTech": True,
+    "skipUrlsAndPaths": True,
+    "skipParentheticals": False,
+    "skipTables": False,
     "maxChars": 0,
     "minChars": 2,
     "requestTimeoutSeconds": 25,
@@ -341,7 +346,16 @@ def apply_config_patch(patch: dict[str, Any], cfg: Optional[dict[str, Any]] = No
                 target[k] = max(1, min(100, int(v)))
             elif k == "requestTimeoutSeconds":
                 target[k] = max(5, min(120, int(v)))
-            elif k in ("autoRead", "stopOnNewTurn", "fallbackOnError", "skipCodeBlocks"):
+            elif k in (
+                "autoRead",
+                "stopOnNewTurn",
+                "fallbackOnError",
+                "skipCodeBlocks",
+                "skipInlineTech",
+                "skipUrlsAndPaths",
+                "skipParentheticals",
+                "skipTables",
+            ):
                 target[k] = bool(v)
             elif k == "geminiModels":
                 if not isinstance(v, list) or not all(isinstance(m, str) and m.strip() for m in v):
@@ -912,11 +926,14 @@ def _shorten_path_match(m: re.Match[str]) -> str:
     return parts[-1] if parts and parts[-1] else path_str
 
 
-def _clean_inline_code(code: str, skip_code: bool) -> str:
+def _clean_inline_code(code: str, skip_inline_tech: bool, skip_urls_and_paths: bool) -> str:
     inner = code.strip()
     if not inner:
         return ""
-    if not skip_code:
+    if not skip_inline_tech:
+        if skip_urls_and_paths and ("/" in inner or "\\" in inner):
+            parts = re.split(r"[\\/]", inner.rstrip("\\/"))
+            return parts[-1] if parts and parts[-1] else inner
         return inner
 
     # Always drop hashes, UUIDs, hex colors/literals
@@ -943,6 +960,8 @@ def _clean_inline_code(code: str, skip_code: bool) -> str:
 
     # Shorten slash paths; drop deep or underscore-heavy paths
     if "/" in inner:
+        if not skip_urls_and_paths:
+            return inner
         base = inner.rstrip("/").rsplit("/", 1)[-1]
         if not base or "_" in base or len(base) > 20:
             return ""
@@ -961,6 +980,17 @@ def _clean_inline_code(code: str, skip_code: bool) -> str:
         return ""
 
     return inner
+
+
+def _strip_parentheticals(s: str) -> str:
+    # Strip balanced (...) and （...） up to 160 chars (two passes handle simple nesting)
+    for _ in range(2):
+        prev = s
+        s = re.sub(r"（[^（）\n]{0,160}）", "", s)
+        s = re.sub(r"\([^()\n]{0,160}\)", "", s)
+        if s == prev:
+            break
+    return s
 
 
 def _cleanup_orphaned_punctuation(s: str) -> str:
@@ -983,14 +1013,39 @@ def _cleanup_orphaned_punctuation(s: str) -> str:
     return s
 
 
-def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_chars: int = 0) -> str:
+def clean_with_config(text: str, cfg: dict[str, Any]) -> str:
+    return clean_markdown_for_speech(
+        text,
+        skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
+        max_chars=int(cfg.get("maxChars", 0)),
+        skip_inline_tech=bool(cfg.get("skipInlineTech", True)),
+        skip_urls_and_paths=bool(cfg.get("skipUrlsAndPaths", True)),
+        skip_parentheticals=bool(cfg.get("skipParentheticals", False)),
+        skip_tables=bool(cfg.get("skipTables", False)),
+    )
+
+
+def clean_markdown_for_speech(
+    text: str,
+    skip_code_blocks: bool = True,
+    max_chars: int = 0,
+    skip_inline_tech: Optional[bool] = None,
+    skip_urls_and_paths: bool = True,
+    skip_parentheticals: bool = False,
+    skip_tables: bool = False,
+) -> str:
     if not text:
         return ""
+
+    if skip_inline_tech is None:
+        skip_inline_tech = skip_code_blocks
 
     is_zh = bool(re.search(r"[\u4e00-\u9fff]", text))
     code_one = "（此处省略一段代码）" if is_zh else "(code block omitted)"
     code_many = "（此处省略多段代码）" if is_zh else "(code blocks omitted)"
     trunc_note = " 后续内容较长，已自动省略。" if is_zh else " Remaining content omitted."
+    sentinel_one = "__RA_CODE_ONE__"
+    sentinel_many = "__RA_CODE_MANY__"
 
     s = text.replace("\r\n", "\n").replace("\r", "\n")
     s = re.sub(
@@ -1000,16 +1055,16 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
         flags=re.IGNORECASE,
     )
     s = re.sub(r"<plugin-card[^>]*>.*?</plugin-card>", "", s, flags=re.DOTALL | re.IGNORECASE)
-    s = re.sub(r"</?(?:br|hr|div|span|p|details|summary|sup|sub|img|a)[^>]*>", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"</?(?:br|hr|div|span|p|details|summary|sup|sub|img|a|kbd)[^>]*>", " ", s, flags=re.IGNORECASE)
 
     if skip_code_blocks:
         def _code_repl(match: re.Match[str]) -> str:
             block = match.group(0)
             if block.count("\n") >= 2:
-                return f"\n{code_one}\n"
+                return f"\n{sentinel_one}\n"
             inner = re.sub(r"^```[^\n]*\n?|\n?```$", "", block).strip()
-            cleaned_inner = _clean_inline_code(inner, True)
-            return f" {cleaned_inner} " if cleaned_inner else f"\n{code_one}\n"
+            cleaned_inner = _clean_inline_code(inner, skip_inline_tech, skip_urls_and_paths)
+            return f" {cleaned_inner} " if cleaned_inner else f"\n{sentinel_one}\n"
         s = re.sub(r"```[\s\S]*?```", _code_repl, s)
     else:
         s = re.sub(r"```[^\n]*\n?", "", s).replace("```", "")
@@ -1018,37 +1073,51 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
     s = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", s)
     s = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
-    s = re.sub(r"\(\s*(?:https?|file|customization|sidecar)://[^\s)]+\s*\)", "", s)
-    s = re.sub(r"(?:https?|file|customization|sidecar)://\S+", "", s)
-    s = re.sub(r"[A-Za-z]:\\(?:[^\\\s`\"'<>|()]+\\)+[^\\\s`\"'<>|()]*", _shorten_path_match, s)
-    s = re.sub(r"`([^`]+)`", lambda m: _clean_inline_code(m.group(1), skip_code_blocks), s)
 
-    if skip_code_blocks:
+    if skip_urls_and_paths:
+        s = re.sub(r"\(\s*(?:https?|file|customization|sidecar)://[^\s)]+\s*\)", "", s)
+        s = re.sub(r"(?:https?|file|customization|sidecar)://\S+", "", s)
+        s = re.sub(r"[A-Za-z]:\\(?:[^\\\s`\"'<>|()]+\\)+[^\\\s`\"'<>|()]*", _shorten_path_match, s)
+
+    s = re.sub(r"`([^`]+)`", lambda m: _clean_inline_code(m.group(1), skip_inline_tech, skip_urls_and_paths), s)
+
+    if skip_inline_tech:
         s = _RE_UUID.sub("", s)
         s = _RE_HEX_HASH.sub("", s)
         s = re.sub(r"(?<!\w)#[0-9a-fA-F]{3,8}\b", "", s)
         s = re.sub(r"\b0x[0-9a-fA-F]{2,}\b", "", s)
         s = re.sub(r"(?<!\w)--[a-z][a-z0-9-]*(?:-\*)?", "", s)
+
+    if skip_urls_and_paths:
         s = re.sub(r"(?<![:\w])(?:[A-Za-z0-9_.-]+/){2,}[A-Za-z0-9_.-]+", _shorten_path_match, s)
 
     s = re.sub(r"^\s*[-*_]{3,}\s*$", "", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$", "", s, flags=re.MULTILINE)
-    s = re.sub(
-        r"^\s*\|(.+)\|\s*$",
-        lambda m: ("，" if is_zh else ", ").join(c.strip() for c in m.group(1).split("|") if c.strip()),
-        s,
-        flags=re.MULTILINE,
-    )
+    if skip_tables:
+        s = re.sub(r"^\s*\|.+\|\s*$", "", s, flags=re.MULTILINE)
+    else:
+        s = re.sub(
+            r"^\s*\|(.+)\|\s*$",
+            lambda m: ("，" if is_zh else ", ").join(c.strip() for c in m.group(1).split("|") if c.strip()),
+            s,
+            flags=re.MULTILINE,
+        )
+
     s = re.sub(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*$", r"\1", s, flags=re.MULTILINE)
-    s = re.sub(r"^\s*>\s?", "", s, flags=re.MULTILINE)
+    s = re.sub(r"^\s*>\s*(?:\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])?\s*", "", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*[-*+]\s+", "", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*\d+\.\s+", "", s, flags=re.MULTILINE)
     s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
     s = re.sub(r"__(.+?)__", r"\1", s)
     s = re.sub(r"~~(.+?)~~", r"\1", s)
     s = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", s)
-    s = re.sub(rf"(?:{re.escape(code_one)}\s*){{2,}}", f"{code_many}\n", s)
+
+    if skip_parentheticals:
+        s = _strip_parentheticals(s)
+
+    s = re.sub(rf"(?:{sentinel_one}\s*){{2,}}", f"{sentinel_many}\n", s)
     s = _cleanup_orphaned_punctuation(s)
+    s = s.replace(sentinel_many, code_many).replace(sentinel_one, code_one)
 
     lines = [ln.strip() for ln in s.split("\n")]
     cleaned_lines: list[str] = []
@@ -1817,15 +1886,7 @@ def speak_text_sync(
     if pitch_override is not None:
         cfg["pitch"] = int(pitch_override)
 
-    text = (
-        clean_markdown_for_speech(
-            raw_text,
-            skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 0)),
-        )
-        if clean_markdown
-        else raw_text.strip()
-    )
+    text = clean_with_config(raw_text, cfg) if clean_markdown else raw_text.strip()
 
     min_chars = int(cfg.get("minChars", 2))
     if len(text) < min_chars:

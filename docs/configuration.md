@@ -25,7 +25,11 @@ Runtime configuration lives at `%USERPROFILE%\.gemini\config\plugins\read-aloud\
 | `pitch` | integer | `0` | Clamped to `-50` through `+50` Hz. Applied by `edge`, `onecore`, and `sapi`. |
 | `autoRead` | boolean | `true` | Enables automatic playback in `scripts/hook_stop.py` when an assistant turn ends. |
 | `stopOnNewTurn` | boolean | `true` | Interrupts playback in `scripts/hook_pre_invocation.py` when you send a new user message. |
-| `skipCodeBlocks` | boolean | `true` | Omits fenced code blocks and strips noisy inline technical tokens before synthesis. |
+| `skipCodeBlocks` | boolean | `true` | Omits fenced code blocks (` ``` `) during speech synthesis. |
+| `skipInlineTech` | boolean | `true` | Strips git commit hashes, UUIDs, hex colors, CSS custom properties, CLI commands, and noisy inline code tokens. |
+| `skipUrlsAndPaths` | boolean | `true` | Removes raw URLs and shortens long file paths to their filename. Keeps visible Markdown link labels. |
+| `skipParentheticals` | boolean | `false` | Removes parenthetical remarks enclosed in `(...)` or `（...）`. |
+| `skipTables` | boolean | `false` | Omits Markdown tables instead of reading cells row by row. |
 | `maxChars` | integer | `0` | `0` disables truncation. Positive values are clamped to `100` through `50000`. |
 | `minChars` | integer | `2` | Clamped to `1` through `100`. Replies shorter than `minChars` after cleaning are skipped. |
 | `requestTimeoutSeconds` | integer | `25` | Clamped to `5` through `120`. Network timeout for online synthesizers. |
@@ -59,16 +63,18 @@ $cli = "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py"
 - `--speed FLOAT` (`0.5` to `2.0`)
 - `--pitch INT` (`-50` to `50`)
 - `--max-chars INT` (`0` for unlimited, or `100` to `50000`)
-- `--auto-read {on,off}`, `--stop-on-new-turn {on,off}`, `--skip-code {on,off}`
+- `--auto-read {on,off}`, `--stop-on-new-turn {on,off}`
+- `--skip-code {on,off}`, `--skip-inline-tech {on,off}`, `--skip-urls {on,off}`, `--skip-parens {on,off}`, `--skip-tables {on,off}`
 - `--gemini-api-key KEY`, `--gemini-model MODEL`, `--gemini-style PROMPT`, `--google-lang LANG`
 - `--json-stdin`: Reads a partial JSON patch from standard input.
 
 ## Speech cleaning rules
 
-When `skipCodeBlocks` is `true`, `clean_markdown_for_speech()` in `scripts/tts_engine.py` prepares text for listening as follows:
+`clean_markdown_for_speech()` in `scripts/tts_engine.py` applies five independent filters controlled by `tts_config.json`:
 
-- **Fenced code blocks**: Multi-line blocks become a short localized notice (`（此处省略一段代码）` or `(code block omitted)`), and consecutive blocks collapse into one notice.
-- **Links and paths**: Markdown badges are removed. Markdown links keep only their visible label. Raw URLs are removed. Multi-segment Windows and POSIX paths are shortened to their filename.
-- **Inline code tokens**: Kept for short human-readable words, version numbers (such as `v2.2.0`), and Chinese phrases. Removed for git commit hashes (`0a6749d`), UUIDs, hex colors (`#9AA0A6`), hex literals (`0x...`), CSS custom properties (`--color-background-primary`), CSS declarations (`border-radius: 9999px`), CLI commands and flags, function calls (`apply_config_patch()`), snake_case identifiers, and long non-CJK technical tokens.
-- **Orphaned punctuation**: Empty parentheses, stray slashes, and repeated punctuation left behind after stripping tokens are collapsed automatically.
-- **Line-end punctuation**: Lines without terminal punctuation receive `.` for non-CJK lines and `。` for CJK lines.
+- **Fenced code blocks** (`skipCodeBlocks`): Multi-line blocks become a short localized notice (`（此处省略一段代码）` or `(code block omitted)`), and consecutive blocks collapse into one notice.
+- **Inline code and hashes** (`skipInlineTech`): Keeps short human-readable words, version numbers (such as `v2.3.0`), and Chinese phrases. Removes git commit hashes, UUIDs, hex colors, hex literals (`0x...`), CSS custom properties, CSS declarations, CLI commands and flags, function calls, and snake_case identifiers.
+- **URLs and paths** (`skipUrlsAndPaths`): Removes Markdown badges and raw URLs. Keeps Markdown link labels. Shortens multi-segment Windows and POSIX paths to their filename.
+- **Parenthetical remarks** (`skipParentheticals`): Removes balanced remarks inside `(...)` and `（...）` without affecting code-block notices.
+- **Tables** (`skipTables`): Omits Markdown table rows instead of reading them cell by cell.
+- **Role headings and punctuation**: Always removes leading hidden headings (such as `助手回复` or `Assistant response`), collapses orphaned empty parentheses and stray slashes, and adds `.` to non-CJK lines or `。` to CJK lines that lack terminal punctuation.

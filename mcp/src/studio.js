@@ -26,7 +26,12 @@ const I18N = {
     reset: "点击重置",
     autoRead: "自动朗读回复",
     stopOnNewTurn: "新消息自动打断",
-    skipCodeBlocks: "跳过代码与技术符号",
+    skipSection: "朗读过滤",
+    skipCodeBlocks: "跳过代码块",
+    skipInlineTech: "跳过行内代码与哈希",
+    skipUrlsAndPaths: "跳过链接与长路径",
+    skipParentheticals: "跳过括号内容",
+    skipTables: "跳过 Markdown 表格",
     maxChars: "最大字数（0 = 不限）",
     uiLanguage: "界面语言",
     langAuto: "自动",
@@ -85,7 +90,12 @@ const I18N = {
     reset: "Click to reset",
     autoRead: "Auto-read replies",
     stopOnNewTurn: "Interrupt on send",
-    skipCodeBlocks: "Skip code & symbols",
+    skipSection: "Speech filters",
+    skipCodeBlocks: "Skip code blocks",
+    skipInlineTech: "Skip hashes & inline code",
+    skipUrlsAndPaths: "Skip URLs & file paths",
+    skipParentheticals: "Skip parenthetical remarks",
+    skipTables: "Skip Markdown tables",
     maxChars: "Max chars (0 = unlimited)",
     uiLanguage: "Language",
     langAuto: "Auto",
@@ -190,6 +200,10 @@ const state = {
     speed: 1.05,
     pitch: 0,
     skipCodeBlocks: true,
+    skipInlineTech: true,
+    skipUrlsAndPaths: true,
+    skipParentheticals: false,
+    skipTables: false,
     maxChars: 0,
   },
   voices: { edge: [], onecore: [], kokoro: [], gemini: [], google: [], sapi: [] },
@@ -570,6 +584,10 @@ function renderSettingsTab() {
   setChk("chk-auto-read", state.config.autoRead);
   setChk("chk-stop-turn", state.config.stopOnNewTurn);
   setChk("chk-skip-code", state.config.skipCodeBlocks);
+  setChk("chk-skip-inline", state.config.skipInlineTech !== false);
+  setChk("chk-skip-urls", state.config.skipUrlsAndPaths !== false);
+  setChk("chk-skip-parens", state.config.skipParentheticals);
+  setChk("chk-skip-tables", state.config.skipTables);
 
   const maxCharsEl = document.getElementById("inp-max-chars");
   if (maxCharsEl) maxCharsEl.value = String(state.config.maxChars ?? 0);
@@ -710,6 +728,10 @@ function bindEvents() {
   document.getElementById("chk-auto-read")?.addEventListener("change", (e) => patchConfig({ autoRead: e.target.checked }, true));
   document.getElementById("chk-stop-turn")?.addEventListener("change", (e) => patchConfig({ stopOnNewTurn: e.target.checked }, true));
   document.getElementById("chk-skip-code")?.addEventListener("change", (e) => patchConfig({ skipCodeBlocks: e.target.checked }, true));
+  document.getElementById("chk-skip-inline")?.addEventListener("change", (e) => patchConfig({ skipInlineTech: e.target.checked }, true));
+  document.getElementById("chk-skip-urls")?.addEventListener("change", (e) => patchConfig({ skipUrlsAndPaths: e.target.checked }, true));
+  document.getElementById("chk-skip-parens")?.addEventListener("change", (e) => patchConfig({ skipParentheticals: e.target.checked }, true));
+  document.getElementById("chk-skip-tables")?.addEventListener("change", (e) => patchConfig({ skipTables: e.target.checked }, true));
   document.getElementById("inp-max-chars")?.addEventListener("change", (e) => {
     const raw = Number(e.target.value);
     patchConfig({ maxChars: Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0 });

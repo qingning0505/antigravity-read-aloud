@@ -47,6 +47,9 @@ I18N = {
         "autoRead": "自动朗读",
         "interrupt": "新消息打断",
         "skipCode": "跳过代码块",
+        "skipInline": "跳过哈希代码",
+        "skipParens": "跳过括号",
+        "skipTables": "跳过表格",
         "saveKey": "保存",
         "keySaved": "Gemini Key 已保存",
         "replies": "本对话回复",
@@ -79,6 +82,9 @@ I18N = {
         "autoRead": "Auto-read",
         "interrupt": "Interrupt",
         "skipCode": "Skip code",
+        "skipInline": "Skip hashes",
+        "skipParens": "Skip parens",
+        "skipTables": "Skip tables",
         "saveKey": "Save",
         "keySaved": "Gemini Key saved",
         "replies": "Replies",
@@ -129,6 +135,9 @@ class ReadAloudApp(tk.Tk):
         self.auto_read_var = tk.BooleanVar(value=bool(self.cfg.get("autoRead", True)))
         self.stop_turn_var = tk.BooleanVar(value=bool(self.cfg.get("stopOnNewTurn", True)))
         self.skip_code_var = tk.BooleanVar(value=bool(self.cfg.get("skipCodeBlocks", True)))
+        self.skip_inline_var = tk.BooleanVar(value=bool(self.cfg.get("skipInlineTech", True)))
+        self.skip_parens_var = tk.BooleanVar(value=bool(self.cfg.get("skipParentheticals", False)))
+        self.skip_tables_var = tk.BooleanVar(value=bool(self.cfg.get("skipTables", False)))
         self.gemini_key_var = tk.StringVar(value="")
 
         self._voice_id_map: dict[str, str] = {}
@@ -266,6 +275,12 @@ class ReadAloudApp(tk.Tk):
         ttk.Checkbutton(chk_row, text=self._t("autoRead"), variable=self.auto_read_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
         ttk.Checkbutton(chk_row, text=self._t("interrupt"), variable=self.stop_turn_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
         ttk.Checkbutton(chk_row, text=self._t("skipCode"), variable=self.skip_code_var, command=self._save_toggles).pack(side="left")
+
+        chk_row2 = tk.Frame(opt_card, bg=SURFACE)
+        chk_row2.pack(fill="x", pady=(4, 0))
+        ttk.Checkbutton(chk_row2, text=self._t("skipInline"), variable=self.skip_inline_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(chk_row2, text=self._t("skipParens"), variable=self.skip_parens_var, command=self._save_toggles).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(chk_row2, text=self._t("skipTables"), variable=self.skip_tables_var, command=self._save_toggles).pack(side="left")
 
         key_row = tk.Frame(opt_card, bg=SURFACE)
         key_row.pack(fill="x", pady=(8, 0))
@@ -433,6 +448,9 @@ class ReadAloudApp(tk.Tk):
             "autoRead": bool(self.auto_read_var.get()),
             "stopOnNewTurn": bool(self.stop_turn_var.get()),
             "skipCodeBlocks": bool(self.skip_code_var.get()),
+            "skipInlineTech": bool(self.skip_inline_var.get()),
+            "skipParentheticals": bool(self.skip_parens_var.get()),
+            "skipTables": bool(self.skip_tables_var.get()),
         })
 
     def _save_gemini_key(self) -> None:
@@ -469,11 +487,7 @@ class ReadAloudApp(tk.Tk):
             return
         r = reps[0]
         self.cfg = tts_engine.load_config()
-        cleaned = tts_engine.clean_markdown_for_speech(
-            r["rawContent"],
-            skip_code_blocks=bool(self.cfg.get("skipCodeBlocks", True)),
-            max_chars=int(self.cfg.get("maxChars", 0)),
-        )
+        cleaned = tts_engine.clean_with_config(r["rawContent"], self.cfg)
         tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(cleaned, conv_id=data.get("conversationId", ""), step_index=r["stepIndex"], raw=True)
 
@@ -487,11 +501,7 @@ class ReadAloudApp(tk.Tk):
             return
         r = self.replies[idx]
         self.cfg = tts_engine.load_config()
-        cleaned = tts_engine.clean_markdown_for_speech(
-            r["rawContent"],
-            skip_code_blocks=bool(self.cfg.get("skipCodeBlocks", True)),
-            max_chars=int(self.cfg.get("maxChars", 0)),
-        )
+        cleaned = tts_engine.clean_with_config(r["rawContent"], self.cfg)
         tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(cleaned, conv_id=self.active_conv_id, step_index=r["stepIndex"], raw=True)
 
@@ -501,11 +511,7 @@ class ReadAloudApp(tk.Tk):
             self.status_lbl.configure(text=self._t("emptyClip"), fg=DANGER)
             return
         self.cfg = tts_engine.load_config()
-        cleaned = tts_engine.clean_markdown_for_speech(
-            txt,
-            skip_code_blocks=bool(self.cfg.get("skipCodeBlocks", True)),
-            max_chars=int(self.cfg.get("maxChars", 0)),
-        )
+        cleaned = tts_engine.clean_with_config(txt, self.cfg)
         tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(cleaned, raw=True)
 

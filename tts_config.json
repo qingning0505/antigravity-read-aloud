@@ -21,6 +21,10 @@
   "speed": 1.05,
   "pitch": 0,
   "skipCodeBlocks": true,
+  "skipInlineTech": true,
+  "skipUrlsAndPaths": true,
+  "skipParentheticals": false,
+  "skipTables": false,
   "maxChars": 0,
   "minChars": 2,
   "requestTimeoutSeconds": 25

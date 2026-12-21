@@ -287,10 +287,6 @@ const html = `<!doctype html>
         <span data-i18n="stopOnNewTurn">Interrupt on send</span>
         <span class="switch"><input id="chk-stop-turn" type="checkbox" checked /><span class="switch-track"></span></span>
       </label>
-      <label class="switch-row">
-        <span data-i18n="skipCodeBlocks">Skip code blocks</span>
-        <span class="switch"><input id="chk-skip-code" type="checkbox" checked /><span class="switch-track"></span></span>
-      </label>
       <div class="switch-row" style="cursor:default;">
         <span data-i18n="maxChars">Max characters (0 = unlimited)</span>
         <input id="inp-max-chars" type="number" min="0" max="50000" step="100" style="width:88px;padding:4px 8px;" value="0" />
@@ -299,6 +295,30 @@ const html = `<!doctype html>
         <span data-i18n="uiLanguage">Language</span>
         <div id="lang-seg" class="seg"></div>
       </div>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><span data-i18n="skipSection">Skip when reading</span></div>
+      <label class="switch-row">
+        <span data-i18n="skipCodeBlocks">Code blocks</span>
+        <span class="switch"><input id="chk-skip-code" type="checkbox" checked /><span class="switch-track"></span></span>
+      </label>
+      <label class="switch-row">
+        <span data-i18n="skipInlineTech">Inline code & hashes</span>
+        <span class="switch"><input id="chk-skip-inline" type="checkbox" checked /><span class="switch-track"></span></span>
+      </label>
+      <label class="switch-row">
+        <span data-i18n="skipUrlsAndPaths">URLs & file paths</span>
+        <span class="switch"><input id="chk-skip-urls" type="checkbox" checked /><span class="switch-track"></span></span>
+      </label>
+      <label class="switch-row">
+        <span data-i18n="skipParentheticals">Parenthetical remarks</span>
+        <span class="switch"><input id="chk-skip-parens" type="checkbox" /><span class="switch-track"></span></span>
+      </label>
+      <label class="switch-row">
+        <span data-i18n="skipTables">Markdown tables</span>
+        <span class="switch"><input id="chk-skip-tables" type="checkbox" /><span class="switch-track"></span></span>
+      </label>
     </div>
 
     <div class="section">

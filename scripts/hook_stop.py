@@ -168,11 +168,7 @@ def main() -> int:
             _emit_allow()
             return 0
 
-        cleaned = tts_engine.clean_markdown_for_speech(
-            content,
-            skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 0)),
-        )
+        cleaned = tts_engine.clean_with_config(content, cfg)
         if len(cleaned) < int(cfg.get("minChars", 2)):
             _emit_allow()
             return 0

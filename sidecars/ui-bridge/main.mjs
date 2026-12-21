@@ -32,6 +32,10 @@ const BRIDGE_CONFIG_KEYS = new Set([
   "autoRead",
   "stopOnNewTurn",
   "skipCodeBlocks",
+  "skipInlineTech",
+  "skipUrlsAndPaths",
+  "skipParentheticals",
+  "skipTables",
   "engine",
   "kokoroVoice",
   "onecoreVoice",
@@ -477,6 +481,10 @@ async function broadcastStatus() {
       resolvedLanguage: st?.resolvedLanguage || "",
       autoRead: Boolean(st?.config?.autoRead),
       skipCodeBlocks: Boolean(st?.config?.skipCodeBlocks),
+      skipInlineTech: st?.config?.skipInlineTech !== false,
+      skipUrlsAndPaths: st?.config?.skipUrlsAndPaths !== false,
+      skipParentheticals: Boolean(st?.config?.skipParentheticals),
+      skipTables: Boolean(st?.config?.skipTables),
     };
     if (typeof st?.config?.language === "string" && st.config.language) {
       compact.language = st.config.language;

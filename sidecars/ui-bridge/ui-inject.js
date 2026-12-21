@@ -31,7 +31,12 @@
       reset: "点击重置",
       autoRead: "自动朗读回复",
       stopOnNewTurn: "新消息自动打断",
-      skipCodeBlocks: "跳过代码与技术符号",
+      skipSection: "朗读忽略",
+      skipCodeBlocks: "代码块",
+      skipInlineTech: "哈希与代码",
+      skipUrlsAndPaths: "链接与路径",
+      skipParentheticals: "括号内容",
+      skipTables: "表格",
       uiLanguage: "界面语言",
       langAuto: "自动",
       auto: "自动",
@@ -63,7 +68,12 @@
       reset: "Click to reset",
       autoRead: "Auto-read replies",
       stopOnNewTurn: "Interrupt on send",
-      skipCodeBlocks: "Skip code & symbols",
+      skipSection: "Skip when reading",
+      skipCodeBlocks: "Code blocks",
+      skipInlineTech: "Hashes & code",
+      skipUrlsAndPaths: "URLs & paths",
+      skipParentheticals: "Parentheses",
+      skipTables: "Tables",
       uiLanguage: "Language",
       langAuto: "Auto",
       auto: "Auto",
@@ -132,6 +142,10 @@
       autoRead: true,
       stopOnNewTurn: true,
       skipCodeBlocks: true,
+      skipInlineTech: true,
+      skipUrlsAndPaths: true,
+      skipParentheticals: false,
+      skipTables: false,
       engine: "auto",
       edgeVoice: "zh-CN-XiaoxiaoNeural",
       onecoreVoice: "Microsoft Yaoyao",
@@ -754,6 +768,7 @@
       "button",
       "svg",
       ...(state.config.skipCodeBlocks ? ["pre"] : []),
+      ...(state.config.skipTables ? ["table"] : []),
     ].join(",");
     for (const n of clone.querySelectorAll(removeSel)) {
       if (n.tagName === "PRE") {
@@ -1135,9 +1150,24 @@
     switches.append(
       mkSwitch("autoRead", "autoRead"),
       mkSwitch("stopOnNewTurn", "stopOnNewTurn"),
-      mkSwitch("skipCodeBlocks", "skipCodeBlocks"),
     );
     popoverEl.appendChild(switches);
+
+    // Granular speech filter chips
+    const skipSec = el("div", "ra-section");
+    skipSec.appendChild(el("div", "ra-label-row", { text: t("skipSection") }));
+    const skipChips = el("div", "ra-chip-grid");
+    for (const key of ["skipCodeBlocks", "skipInlineTech", "skipUrlsAndPaths", "skipParentheticals", "skipTables"]) {
+      const active = Boolean(state.config[key]);
+      const b = el("button", `ra-chip ${active ? "ra-active" : ""}`, {
+        type: "button",
+        text: t(key),
+      });
+      b.addEventListener("click", () => void savePatch({ [key]: !Boolean(state.config[key]) }));
+      skipChips.appendChild(b);
+    }
+    skipSec.appendChild(skipChips);
+    popoverEl.appendChild(skipSec);
 
     popoverEl.appendChild(el("div", "ra-divider"));
 
@@ -1221,6 +1251,10 @@
       if (typeof st.language === "string" && st.language) state.config.language = st.language;
       if (typeof st.autoRead === "boolean") state.config.autoRead = st.autoRead;
       if (typeof st.skipCodeBlocks === "boolean") state.config.skipCodeBlocks = st.skipCodeBlocks;
+      if (typeof st.skipInlineTech === "boolean") state.config.skipInlineTech = st.skipInlineTech;
+      if (typeof st.skipUrlsAndPaths === "boolean") state.config.skipUrlsAndPaths = st.skipUrlsAndPaths;
+      if (typeof st.skipParentheticals === "boolean") state.config.skipParentheticals = st.skipParentheticals;
+      if (typeof st.skipTables === "boolean") state.config.skipTables = st.skipTables;
     }
     updatePlayingIndicators();
     if (popoverEl && !popoverEl.contains(document.activeElement)) {

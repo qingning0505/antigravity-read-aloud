@@ -85,6 +85,10 @@ def main() -> int:
     p_cfg.add_argument("--pitch", type=int, default=None)
     p_cfg.add_argument("--max-chars", type=int, default=None)
     p_cfg.add_argument("--skip-code", choices=["on", "off"], default=None)
+    p_cfg.add_argument("--skip-inline-tech", choices=["on", "off"], default=None)
+    p_cfg.add_argument("--skip-urls", choices=["on", "off"], default=None)
+    p_cfg.add_argument("--skip-parens", choices=["on", "off"], default=None)
+    p_cfg.add_argument("--skip-tables", choices=["on", "off"], default=None)
     p_cfg.add_argument("--gemini-api-key", type=str, default=None)
     p_cfg.add_argument("--gemini-model", type=str, default=None)
     p_cfg.add_argument("--gemini-style", type=str, default=None)
@@ -232,6 +236,14 @@ def main() -> int:
                     patch["maxChars"] = args.max_chars
                 if args.skip_code is not None:
                     patch["skipCodeBlocks"] = (args.skip_code == "on")
+                if args.skip_inline_tech is not None:
+                    patch["skipInlineTech"] = (args.skip_inline_tech == "on")
+                if args.skip_urls is not None:
+                    patch["skipUrlsAndPaths"] = (args.skip_urls == "on")
+                if args.skip_parens is not None:
+                    patch["skipParentheticals"] = (args.skip_parens == "on")
+                if args.skip_tables is not None:
+                    patch["skipTables"] = (args.skip_tables == "on")
                 if args.gemini_api_key is not None:
                     patch["geminiApiKey"] = args.gemini_api_key
                 if args.gemini_model is not None:
@@ -267,11 +279,7 @@ def main() -> int:
             _print_json({"ok": False, "error": "剪贴板为空，请先复制需要朗读的文字"})
             return 1
         cfg = tts_engine.load_config()
-        cleaned = tts_engine.clean_markdown_for_speech(
-            text,
-            skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 0)),
-        )
+        cleaned = tts_engine.clean_with_config(text, cfg)
         tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(
             cleaned,
@@ -311,11 +319,7 @@ def main() -> int:
             return 1
 
         cfg = tts_engine.load_config()
-        cleaned = tts_engine.clean_markdown_for_speech(
-            text,
-            skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 0)),
-        )
+        cleaned = tts_engine.clean_with_config(text, cfg)
         tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(
             cleaned,
@@ -353,15 +357,7 @@ def main() -> int:
             return 1
 
         cfg = tts_engine.load_config()
-        cleaned = (
-            text
-            if raw_flag
-            else tts_engine.clean_markdown_for_speech(
-                text,
-                skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-                max_chars=int(cfg.get("maxChars", 0)),
-            )
-        )
+        cleaned = text if raw_flag else tts_engine.clean_with_config(text, cfg)
 
         if args.wait:
             res = tts_engine.speak_text_sync(

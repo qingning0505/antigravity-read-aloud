@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-  Install Antigravity Read Aloud Studio v2.0 plugin on Windows.
+  Install Antigravity Read Aloud Studio v2.1 plugin on Windows.
 .PARAMETER DownloadKokoro
-  Also download the free offline Kokoro-82M INT8 bilingual (zh/en) neural TTS model (~140 MB) to .\models\.
+  Also download the free offline Kokoro-82M FP32 bilingual (zh/en) neural TTS model (~330 MB, clean audio without INT8 static) into the plugin directory.
 #>
 param(
   [switch]$DownloadKokoro
@@ -12,13 +12,13 @@ $ErrorActionPreference = "Stop"
 $srcRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $destRoot = Join-Path $env:USERPROFILE ".gemini\config\plugins\read-aloud"
 
-Write-Host "Installing Antigravity Read Aloud Studio v2.0 to: $destRoot" -ForegroundColor Cyan
+Write-Host "Installing Antigravity Read Aloud Studio v2.1 to: $destRoot" -ForegroundColor Cyan
 
 New-Item -ItemType Directory -Force -Path $destRoot | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "assets") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "scripts") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "skills\read-aloud") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "mcp\src") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "mcp") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "sidecars\ui-bridge") | Out-Null
 
 $filesToCopy = @(
@@ -37,8 +37,6 @@ $filesToCopy = @(
   "skills\read-aloud\SKILL.md",
   "mcp\package.json",
   "mcp\server.mjs",
-  "mcp\build.mjs",
-  "mcp\src\studio.js",
   "mcp\app.html",
   "sidecars\ui-bridge\sidecar.json",
   "sidecars\ui-bridge\main.mjs",
@@ -53,14 +51,20 @@ foreach ($rel in $filesToCopy) {
   }
 }
 
-$modelsDir = Join-Path $srcRoot "models"
-$kokoroDir = Join-Path $modelsDir "kokoro-int8-multi-lang-v1_1"
+# Remove dev-only build files from previous installs if present
+$staleBuild = Join-Path $destRoot "mcp\build.mjs"
+$staleSrc = Join-Path $destRoot "mcp\src"
+if (Test-Path $staleBuild) { Remove-Item -LiteralPath $staleBuild -Force }
+if (Test-Path $staleSrc) { Remove-Item -LiteralPath $staleSrc -Recurse -Force }
 
-if ($DownloadKokoro -and (-not (Test-Path (Join-Path $kokoroDir "model.int8.onnx")))) {
-  Write-Host "Downloading Kokoro INT8 bilingual neural TTS model (~140 MB) to $modelsDir ..." -ForegroundColor Cyan
+$modelsDir = Join-Path $destRoot "models"
+$kokoroDir = Join-Path $modelsDir "kokoro-multi-lang-v1_1"
+
+if ($DownloadKokoro -and (-not (Test-Path (Join-Path $kokoroDir "model.onnx")))) {
+  Write-Host "Downloading Kokoro FP32 bilingual neural TTS model (~330 MB) to $modelsDir ..." -ForegroundColor Cyan
   New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
-  $arc = Join-Path $modelsDir "kokoro-int8-multi-lang-v1_1.tar.bz2"
-  curl.exe -L --fail -o $arc "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
+  $arc = Join-Path $modelsDir "kokoro-multi-lang-v1_1.tar.bz2"
+  curl.exe -L --fail -o $arc "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2"
   tar -xjf $arc -C $modelsDir
   Remove-Item -LiteralPath $arc -Force
 }
@@ -68,17 +72,21 @@ if ($DownloadKokoro -and (-not (Test-Path (Join-Path $kokoroDir "model.int8.onnx
 $destCfg = Join-Path $destRoot "tts_config.json"
 if (-not (Test-Path $destCfg)) {
   $cfgObj = Get-Content -LiteralPath (Join-Path $srcRoot "tts_config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-  if (Test-Path (Join-Path $kokoroDir "model.int8.onnx")) {
+  if (Test-Path (Join-Path $kokoroDir "model.onnx")) {
     $cfgObj.kokoroModelDir = $kokoroDir
   }
   ($cfgObj | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $destCfg -Encoding UTF8
 } else {
-  Write-Host "Kept existing tts_config.json" -ForegroundColor Yellow
+  Write-Host "Kept existing tts_config.json (set maxChars to 0 for unlimited read length)" -ForegroundColor Yellow
 }
 
 if (Get-Command python -ErrorAction SilentlyContinue) {
-  Write-Host "Installing optional Python packages (edge-tts, sherpa-onnx)..." -ForegroundColor Cyan
-  python -m pip install --upgrade edge-tts sherpa-onnx --quiet
+  $pyPkgs = @("edge-tts")
+  if ($DownloadKokoro -or (Test-Path (Join-Path $kokoroDir "model.onnx"))) {
+    $pyPkgs += "sherpa-onnx"
+  }
+  Write-Host "Installing Python TTS packages ($($pyPkgs -join ', '))..." -ForegroundColor Cyan
+  python -m pip install --upgrade @pyPkgs --quiet
   if ($LASTEXITCODE -ne 0) {
     Write-Host "Warning: optional package install skipped; Windows OneCore, Google TTS, and SAPI work out-of-the-box." -ForegroundColor Yellow
   }

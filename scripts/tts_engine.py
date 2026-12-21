@@ -996,47 +996,55 @@ def synthesize_onecore_wav(
     # OneCore AudioPitch range: 0.0 to 2.0 (1.0 = normal)
     oc_pitch = max(0.5, min(1.8, 1.0 + (pitch / 100.0)))
     oc_rate = max(0.5, min(2.0, float(speed)))
-    voice_esc = (voice or "Microsoft Yaoyao").replace("'", "''")
 
-    ps_body = f"""
+    ps_body = """
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]
 $null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]
 
-function Await-WinRT($op, $type) {{
-  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{
+function Await-WinRT($op, $type) {
+  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-  }})[0].MakeGenericMethod($type)
+  })[0].MakeGenericMethod($type)
   return $m.Invoke($null, @($op)).Result
-}}
+}
 
 $synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
-$target = '{voice_esc}'
-if ($target) {{
-  $v = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object {{ $_.DisplayName -eq $target -or $_.DisplayName -like "*$target*" }} | Select-Object -First 1
-  if ($v) {{ $synth.Voice = $v }}
-}}
-$synth.Options.SpeakingRate = {oc_rate:.2f}
-$synth.Options.AudioPitch = {oc_pitch:.2f}
-$text = Get-Content -LiteralPath '{str(txt_file)}' -Raw -Encoding UTF8
+$target = $env:RA_VOICE
+if ($target) {
+  $v = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.DisplayName -eq $target -or $_.DisplayName.IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1
+  if ($v) { $synth.Voice = $v }
+}
+$synth.Options.SpeakingRate = [double]::Parse($env:RA_RATE, [System.Globalization.CultureInfo]::InvariantCulture)
+$synth.Options.AudioPitch = [double]::Parse($env:RA_PITCH, [System.Globalization.CultureInfo]::InvariantCulture)
+$text = Get-Content -LiteralPath $env:RA_TEXT_FILE -Raw -Encoding UTF8
 $stream = Await-WinRT ($synth.SynthesizeTextToStreamAsync($text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
 $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
 $null = Await-WinRT ($reader.LoadAsync([uint32]$stream.Size)) ([uint32])
 $bytes = New-Object byte[] $stream.Size
 $reader.ReadBytes($bytes)
-[System.IO.File]::WriteAllBytes('{str(out_wav)}', $bytes)
+[System.IO.File]::WriteAllBytes($env:RA_OUT_WAV, $bytes)
 $reader.Dispose()
 $stream.Dispose()
 $synth.Dispose()
 """
     ps_file.write_text(ps_body, encoding="utf-8")
+    env = {
+        **os.environ,
+        "RA_VOICE": voice or "Microsoft Yaoyao",
+        "RA_RATE": f"{oc_rate:.2f}",
+        "RA_PITCH": f"{oc_pitch:.2f}",
+        "RA_TEXT_FILE": str(txt_file),
+        "RA_OUT_WAV": str(out_wav),
+    }
     try:
         res = subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(ps_file)],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            env=env,
             creationflags=CREATE_NO_WINDOW,
             timeout=20,
         )
@@ -1233,29 +1241,38 @@ def synthesize_sapi_wav(
     ssml_file.write_text(ssml, encoding="utf-8")
 
     rate_int = max(-10, min(10, int(round((speed - 1.0) * 6))))
-    voice_sel = voice.replace("'", "''")
-    ps_script = f"""
+    ps_script = """
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$v = '{voice_sel}'
-if ($v) {{ try {{ $s.SelectVoice($v) }} catch {{}} }}
-$s.SetOutputToWaveFile('{str(out_wav)}')
-try {{
-  $xml = Get-Content -LiteralPath '{str(ssml_file)}' -Raw -Encoding UTF8
+$v = $env:RA_VOICE
+if ($v) { try { $s.SelectVoice($v) } catch {} }
+$s.SetOutputToWaveFile($env:RA_OUT_WAV)
+try {
+  $xml = Get-Content -LiteralPath $env:RA_SSML_FILE -Raw -Encoding UTF8
   $s.SpeakSsml($xml)
-}} catch {{
-  $s.Rate = {rate_int}
-  $t = Get-Content -LiteralPath '{str(txt_file)}' -Raw -Encoding UTF8
+} catch {
+  $s.Rate = [int]$env:RA_RATE
+  $t = Get-Content -LiteralPath $env:RA_TEXT_FILE -Raw -Encoding UTF8
   $s.Speak($t)
-}}
+}
 $s.SetOutputToNull()
+$s.Dispose()
 """
+    env = {
+        **os.environ,
+        "RA_VOICE": voice or "",
+        "RA_OUT_WAV": str(out_wav),
+        "RA_SSML_FILE": str(ssml_file),
+        "RA_TEXT_FILE": str(txt_file),
+        "RA_RATE": str(rate_int),
+    }
     try:
         res = subprocess.run(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            env=env,
             creationflags=CREATE_NO_WINDOW,
             timeout=30,
         )

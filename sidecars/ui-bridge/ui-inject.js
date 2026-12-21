@@ -5,7 +5,14 @@
   } catch {}
 
   const BRIDGE_NAME = "__raHostBridge";
+  const BRIDGE_NONCE = "__RA_BRIDGE_NONCE__";
   const STYLE_ID = "ra-ui-inject-style";
+
+  // Capture binding privately and remove global reference so arbitrary page scripts cannot invoke it
+  const hostBridge = typeof globalThis[BRIDGE_NAME] === "function" ? globalThis[BRIDGE_NAME] : null;
+  try {
+    if (hostBridge) delete globalThis[BRIDGE_NAME];
+  } catch {}
 
   const ENGINE_OPTIONS = [
     { id: "auto", label: "Auto" },
@@ -50,7 +57,7 @@
 
   function rpc(method, params = {}) {
     return new Promise((resolve, reject) => {
-      const fn = globalThis[BRIDGE_NAME];
+      const fn = hostBridge || (typeof globalThis[BRIDGE_NAME] === "function" ? globalThis[BRIDGE_NAME] : null);
       if (typeof fn !== "function") {
         reject(new Error("Read Aloud host bridge unavailable"));
         return;
@@ -64,7 +71,7 @@
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      fn(JSON.stringify({ id, method, params }));
+      fn(JSON.stringify({ id, nonce: BRIDGE_NONCE, method, params }));
     });
   }
 

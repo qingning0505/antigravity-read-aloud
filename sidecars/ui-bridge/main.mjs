@@ -8,6 +8,7 @@
  */
 
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,21 @@ const LOG_FILE = path.join(STATE_DIR, "read_aloud.log");
 const UI_INJECT_PATH = path.join(__dirname, "ui-inject.js");
 
 const BINDING_NAME = "__raHostBridge";
+const BRIDGE_CONFIG_KEYS = new Set([
+  "autoRead",
+  "stopOnNewTurn",
+  "skipCodeBlocks",
+  "engine",
+  "kokoroVoice",
+  "onecoreVoice",
+  "edgeVoice",
+  "geminiVoice",
+  "googleLang",
+  "sapiVoice",
+  "speed",
+  "pitch",
+  "maxChars",
+]);
 
 function log(msg) {
   try {
@@ -242,14 +258,29 @@ class CdpClient {
 
 const attachedTargets = new Map(); // targetId -> { client, url }
 
-function readInjectSource() {
-  return fs.readFileSync(UI_INJECT_PATH, "utf8");
+function readInjectSource(nonce) {
+  return fs
+    .readFileSync(UI_INJECT_PATH, "utf8")
+    .replace("__RA_BRIDGE_NONCE__", nonce);
 }
 
-async function handleBridgeRequest(client, rawPayload) {
+function sanitizeBridgePatch(rawPatch) {
+  const out = {};
+  if (!rawPatch || typeof rawPatch !== "object") return out;
+  for (const [k, v] of Object.entries(rawPatch)) {
+    if (BRIDGE_CONFIG_KEYS.has(k)) out[k] = v;
+  }
+  return out;
+}
+
+async function handleBridgeRequest(client, expectedNonce, rawPayload) {
   let req;
   try { req = JSON.parse(rawPayload); } catch { return; }
-  const { id, method, params = {} } = req || {};
+  const { id, nonce, method, params = {} } = req || {};
+  if (nonce !== expectedNonce) {
+    log("Rejected unauthorized bridge call with invalid nonce.");
+    return;
+  }
   let result;
   try {
     if (method === "getState") {
@@ -267,7 +298,8 @@ async function handleBridgeRequest(client, rawPayload) {
       result = await callDaemon("/latest", "POST", params);
       setTimeout(() => void broadcastStatus(), 250);
     } else if (method === "updateConfig") {
-      result = await callDaemon("/config", "POST", { patch: params.patch || params });
+      const patch = sanitizeBridgePatch(params.patch || params);
+      result = await callDaemon("/config", "POST", { patch });
     } else if (method === "openGui") {
       result = launchDesktopGui();
     } else {
@@ -286,7 +318,8 @@ async function handleBridgeRequest(client, rawPayload) {
 async function attachToTarget(target) {
   if (attachedTargets.has(target.id)) return;
   const client = new CdpClient(target.webSocketDebuggerUrl);
-  attachedTargets.set(target.id, { client, url: target.url });
+  const nonce = crypto.randomBytes(16).toString("hex");
+  attachedTargets.set(target.id, { client, url: target.url, nonce });
 
   client.on("__close__", () => {
     attachedTargets.delete(target.id);
@@ -300,11 +333,11 @@ async function attachToTarget(target) {
 
     client.on("Runtime.bindingCalled", (params) => {
       if (params?.name === BINDING_NAME) {
-        void handleBridgeRequest(client, params.payload);
+        void handleBridgeRequest(client, nonce, params.payload);
       }
     });
 
-    const source = readInjectSource();
+    const source = readInjectSource(nonce);
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source }).catch(() => {});
     await client.send("Runtime.evaluate", { expression: source });
     log(`Attached UI bridge to target ${target.id} (${target.title || target.url})`);
@@ -317,12 +350,20 @@ async function attachToTarget(target) {
 
 function isAntigravityMainTarget(t) {
   if (!t || t.type !== "page" || !t.webSocketDebuggerUrl) return false;
-  const u = String(t.url || "");
-  if (!u || u.startsWith("devtools://") || u.startsWith("about:") || u.startsWith("chrome-extension://") || u.startsWith("data:")) {
+  const u = String(t.url || "").trim();
+  const title = String(t.title || "").trim();
+  if (
+    !u ||
+    /^(?:devtools|about|chrome-extension|chrome|blob|data):/i.test(u) ||
+    /^data:/i.test(title)
+  ) {
     return false;
   }
-  // Ignore auxiliary webview iframes or external browser tabs; attach to the main Antigravity Electron window
-  if (/^https?:\/\/(?!127\.0\.0\.1|localhost)/i.test(u)) return false;
+  // Never attach to external sites; for localhost/127.0.0.1 only attach to Antigravity app windows
+  if (/^https?:\/\//i.test(u)) {
+    if (!/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|$)/i.test(u)) return false;
+    return /antigravity/i.test(title);
+  }
   return true;
 }
 

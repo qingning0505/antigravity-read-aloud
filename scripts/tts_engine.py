@@ -1223,8 +1223,15 @@ class _OneCoreWorker:
             except Exception:
                 try:
                     proc.kill()
+                    proc.wait(timeout=1.0)
                 except Exception:
                     pass
+            for stream in (proc.stdout, proc.stderr):
+                if stream:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
         if self._script_path is not None:
             try:
                 self._script_path.unlink(missing_ok=True)

@@ -6,11 +6,15 @@ This document explains how Antigravity Read Aloud Studio connects to Antigravity
 
 The plugin separates user interfaces from audio synthesis through a local loopback daemon:
 
-```text
-Antigravity Renderer (ui-inject.js)  --CDP binding (nonce)-->  Sidecar (main.mjs)
-MCP Side Pane (app.html / studio.js) --MCP stdio----------->  MCP Server (server.mjs)
-Lifecycle Hooks & CLI                --HTTP (X-RA-Token)--->  Warm Daemon (tts_daemon.py)
-Tkinter Desktop Window (gui.py)      --HTTP / fallback----->  TTS Engine (tts_engine.py)
+```mermaid
+flowchart LR
+  UI["Antigravity Renderer (ui-inject.js)"] -->|CDP binding + nonce| SC["Sidecar (main.mjs)"]
+  MCP["MCP Side Pane (app.html)"] -->|MCP stdio| MS["MCP Server (server.mjs)"]
+  HK["Hooks & CLI (speak.py)"] -->|Loopback HTTP| DM["Warm Daemon (tts_daemon.py)"]
+  GUI["Tkinter Window (gui.py)"] -->|HTTP / fallback| DM
+  SC -->|X-RA-Token| DM
+  MS -->|X-RA-Token| DM
+  DM --> EN["TTS Engine (tts_engine.py)"]
 ```
 
 All control surfaces read and update the same `tts_config.json` file and share one warm `tts_daemon.py` process. If the daemon is not running, `speak.py` and the hooks fall back to spawning a detached worker process directly.

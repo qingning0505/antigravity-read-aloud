@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import datetime
 import json
+import locale
 import os
 import re
 import subprocess
@@ -48,8 +49,9 @@ MANUAL_ACTION_FILE = STATE_DIR / "manual_action.txt"
 LOG_FILE = STATE_DIR / "read_aloud.log"
 
 VALID_ENGINES = ("auto", "edge", "onecore", "kokoro", "gemini", "google", "sapi")
+VALID_LANGUAGES = ("auto", "zh-CN", "en")
 ALLOWED_CONFIG_KEYS = {
-    "autoRead", "stopOnNewTurn", "engine", "fallbackOnError",
+    "language", "autoRead", "stopOnNewTurn", "engine", "fallbackOnError",
     "kokoroModelDir", "kokoroVoice", "onecoreVoice",
     "edgeVoice", "geminiApiKey", "geminiModels", "geminiVoice",
     "geminiStylePrompt", "googleLang", "sapiVoice", "speed",
@@ -62,12 +64,13 @@ DEFAULT_KOKORO_CANDIDATES = [
 ]
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    "language": "auto",
     "autoRead": True,
     "stopOnNewTurn": True,
-    "engine": "auto",  # auto | edge | onecore | kokoro | gemini | google | sapi
+    "engine": "auto",
     "fallbackOnError": True,
     "kokoroModelDir": "",
-    "kokoroVoice": "45",  # sid 45 = zf_078 (natural Mandarin female)
+    "kokoroVoice": "45",
     "onecoreVoice": "Microsoft Yaoyao",
     "edgeVoice": "zh-CN-XiaoxiaoNeural",
     "geminiApiKey": "",
@@ -81,88 +84,88 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "googleLang": "auto",
     "sapiVoice": "",
     "speed": 1.05,
-    "pitch": 0,  # -50 .. +50 Hz
+    "pitch": 0,
     "skipCodeBlocks": True,
-    "maxChars": 0,  # 0 = unlimited (read full reply without truncation)
+    "maxChars": 0,
     "minChars": 2,
     "requestTimeoutSeconds": 25,
 }
 
 KOKORO_VOICES: list[dict[str, str]] = [
-    {"id": "45", "label": "zf_078 · 柔和女声 (中英双语 · 推荐)", "locale": "zh-CN"},
-    {"id": "3", "label": "zf_001 · 清澈女声 (中英双语)", "locale": "zh-CN"},
-    {"id": "10", "label": "zf_008 · 温暖女声 (中英双语)", "locale": "zh-CN"},
-    {"id": "22", "label": "zf_036 · 知性女声 (中英双语)", "locale": "zh-CN"},
-    {"id": "34", "label": "zf_059 · 自然女声 (中英双语)", "locale": "zh-CN"},
-    {"id": "49", "label": "zf_085 · 明朗女声 (中英双语)", "locale": "zh-CN"},
-    {"id": "57", "label": "zf_099 · 轻柔女声 (中英双语)", "locale": "zh-CN"},
-    {"id": "58", "label": "zm_009 · 稳重男声 (中英双语)", "locale": "zh-CN"},
-    {"id": "61", "label": "zm_012 · 清朗男声 (中英双语)", "locale": "zh-CN"},
-    {"id": "70", "label": "zm_031 · 播音男声 (中英双语)", "locale": "zh-CN"},
-    {"id": "79", "label": "zm_053 · 磁性男声 (中英双语)", "locale": "zh-CN"},
-    {"id": "0", "label": "af_maple · Natural Female (English)", "locale": "en-US"},
-    {"id": "1", "label": "af_sol · Warm Female (English)", "locale": "en-US"},
-    {"id": "2", "label": "bf_vale · British Female (English)", "locale": "en-GB"},
+    {"id": "45", "label": "zf_078 · 柔和女声", "labelEn": "zf_078 · Soft Female (zh/en)", "locale": "zh-CN"},
+    {"id": "3", "label": "zf_001 · 清澈女声", "labelEn": "zf_001 · Clear Female (zh/en)", "locale": "zh-CN"},
+    {"id": "10", "label": "zf_008 · 温暖女声", "labelEn": "zf_008 · Warm Female (zh/en)", "locale": "zh-CN"},
+    {"id": "22", "label": "zf_036 · 知性女声", "labelEn": "zf_036 · Calm Female (zh/en)", "locale": "zh-CN"},
+    {"id": "34", "label": "zf_059 · 自然女声", "labelEn": "zf_059 · Natural Female (zh/en)", "locale": "zh-CN"},
+    {"id": "49", "label": "zf_085 · 明朗女声", "labelEn": "zf_085 · Bright Female (zh/en)", "locale": "zh-CN"},
+    {"id": "57", "label": "zf_099 · 轻柔女声", "labelEn": "zf_099 · Gentle Female (zh/en)", "locale": "zh-CN"},
+    {"id": "58", "label": "zm_009 · 稳重男声", "labelEn": "zm_009 · Steady Male (zh/en)", "locale": "zh-CN"},
+    {"id": "61", "label": "zm_012 · 清朗男声", "labelEn": "zm_012 · Clear Male (zh/en)", "locale": "zh-CN"},
+    {"id": "70", "label": "zm_031 · 播音男声", "labelEn": "zm_031 · Narrator Male (zh/en)", "locale": "zh-CN"},
+    {"id": "79", "label": "zm_053 · 磁性男声", "labelEn": "zm_053 · Deep Male (zh/en)", "locale": "zh-CN"},
+    {"id": "0", "label": "af_maple · Natural Female", "labelEn": "af_maple · Natural Female (en-US)", "locale": "en-US"},
+    {"id": "1", "label": "af_sol · Warm Female", "labelEn": "af_sol · Warm Female (en-US)", "locale": "en-US"},
+    {"id": "2", "label": "bf_vale · British Female", "labelEn": "bf_vale · British Female (en-GB)", "locale": "en-GB"},
 ]
 
 EDGE_VOICES: list[dict[str, str]] = [
-    {"id": "zh-CN-XiaoxiaoNeural", "label": "晓晓 · 温暖自然女声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-CN-YunxiNeural", "label": "云希 · 阳光青年男声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-CN-YunjianNeural", "label": "云健 · 沉稳播音男声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-CN-XiaoyiNeural", "label": "晓伊 · 活泼可爱女声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-CN-YunyangNeural", "label": "云扬 · 新闻专业男声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-CN-liaoning-XiaobeiNeural", "label": "晓北 · 东北方言女声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-CN-shaanxi-XiaoniNeural", "label": "晓妮 · 陕西风味女声 (中文)", "locale": "zh-CN"},
-    {"id": "zh-TW-HsiaoChenNeural", "label": "曉臻 · 台湾国语女声 (繁中)", "locale": "zh-TW"},
-    {"id": "zh-TW-YunJheNeural", "label": "雲哲 · 台湾国语男声 (繁中)", "locale": "zh-TW"},
-    {"id": "zh-HK-HiuGaaiNeural", "label": "曉佳 · 粤语女声 (粤语)", "locale": "zh-HK"},
-    {"id": "en-US-AriaNeural", "label": "Aria · Natural Female (English)", "locale": "en-US"},
-    {"id": "en-US-GuyNeural", "label": "Guy · Natural Male (English)", "locale": "en-US"},
-    {"id": "en-US-JennyNeural", "label": "Jenny · Friendly Female (English)", "locale": "en-US"},
-    {"id": "ja-JP-NanamiNeural", "label": "Nanami · 自然女声 (日本語)", "locale": "ja-JP"},
-    {"id": "ja-JP-KeitaNeural", "label": "Keita · 自然男声 (日本語)", "locale": "ja-JP"},
+    {"id": "zh-CN-XiaoxiaoNeural", "label": "晓晓 · 女声 (中文)", "labelEn": "Xiaoxiao · Female (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-CN-YunxiNeural", "label": "云希 · 男声 (中文)", "labelEn": "Yunxi · Male (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-CN-YunjianNeural", "label": "云健 · 播音男声 (中文)", "labelEn": "Yunjian · Broadcast Male (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-CN-XiaoyiNeural", "label": "晓伊 · 活泼女声 (中文)", "labelEn": "Xiaoyi · Lively Female (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-CN-YunyangNeural", "label": "云扬 · 新闻男声 (中文)", "labelEn": "Yunyang · News Male (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-CN-liaoning-XiaobeiNeural", "label": "晓北 · 东北女声 (中文)", "labelEn": "Xiaobei · Northeastern Female (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-CN-shaanxi-XiaoniNeural", "label": "晓妮 · 陕西女声 (中文)", "labelEn": "Xiaoni · Shaanxi Female (zh-CN)", "locale": "zh-CN"},
+    {"id": "zh-TW-HsiaoChenNeural", "label": "曉臻 · 台湾女声 (繁中)", "labelEn": "HsiaoChen · Female (zh-TW)", "locale": "zh-TW"},
+    {"id": "zh-TW-YunJheNeural", "label": "雲哲 · 台湾男声 (繁中)", "labelEn": "YunJhe · Male (zh-TW)", "locale": "zh-TW"},
+    {"id": "zh-HK-HiuGaaiNeural", "label": "曉佳 · 粤语女声 (粤语)", "labelEn": "HiuGaai · Female (zh-HK)", "locale": "zh-HK"},
+    {"id": "en-US-AriaNeural", "label": "Aria · Female (en-US)", "labelEn": "Aria · Female (en-US)", "locale": "en-US"},
+    {"id": "en-US-GuyNeural", "label": "Guy · Male (en-US)", "labelEn": "Guy · Male (en-US)", "locale": "en-US"},
+    {"id": "en-US-JennyNeural", "label": "Jenny · Female (en-US)", "labelEn": "Jenny · Female (en-US)", "locale": "en-US"},
+    {"id": "ja-JP-NanamiNeural", "label": "Nanami · 女声 (日本語)", "labelEn": "Nanami · Female (ja-JP)", "locale": "ja-JP"},
+    {"id": "ja-JP-KeitaNeural", "label": "Keita · 男声 (日本語)", "labelEn": "Keita · Male (ja-JP)", "locale": "ja-JP"},
 ]
 
 GEMINI_PREBUILT_VOICES: list[dict[str, str]] = [
-    {"id": "Kore", "label": "Kore · 沉稳清晰 (Firm)"},
-    {"id": "Aoede", "label": "Aoede · 柔和自然 (Breezy)"},
-    {"id": "Puck", "label": "Puck · 轻快活泼 (Upbeat)"},
-    {"id": "Charon", "label": "Charon · 播音资讯 (Informative)"},
-    {"id": "Zephyr", "label": "Zephyr · 明亮轻盈 (Bright)"},
-    {"id": "Fenrir", "label": "Fenrir · 稳重磁性 (Excitable)"},
-    {"id": "Leda", "label": "Leda · 年轻清澈 (Youthful)"},
-    {"id": "Orus", "label": "Orus · 沉稳男声 (Firm)"},
-    {"id": "Sulafat", "label": "Sulafat · 温暖亲和 (Warm)"},
-    {"id": "Achernar", "label": "Achernar · 柔和低语 (Soft)"},
-    {"id": "Achird", "label": "Achird · 友好亲切 (Friendly)"},
-    {"id": "Algenib", "label": "Algenib · 沙哑质感 (Gravelly)"},
-    {"id": "Algieba", "label": "Algieba · 顺滑舒缓 (Smooth)"},
-    {"id": "Alnilam", "label": "Alnilam · 坚定清晰 (Firm)"},
-    {"id": "Autonoe", "label": "Autonoe · 明快 (Bright)"},
-    {"id": "Callirrhoe", "label": "Callirrhoe · 随和放松 (Easy-going)"},
-    {"id": "Despina", "label": "Despina · 柔顺 (Smooth)"},
-    {"id": "Enceladus", "label": "Enceladus · 轻柔气息 (Breathy)"},
-    {"id": "Erinome", "label": "Erinome · 清晰明朗 (Clear)"},
-    {"id": "Gacrux", "label": "Gacrux · 成熟稳健 (Mature)"},
-    {"id": "Iapetus", "label": "Iapetus · 清晰 (Clear)"},
-    {"id": "Laomedeia", "label": "Laomedeia · 轻快 (Upbeat)"},
-    {"id": "Pulcherrima", "label": "Pulcherrima · 干练直接 (Forward)"},
-    {"id": "Rasalgethi", "label": "Rasalgethi · 讲解风格 (Informative)"},
-    {"id": "Sadachbia", "label": "Sadachbia · 生动 (Lively)"},
-    {"id": "Sadaltager", "label": "Sadaltager · 博学沉稳 (Knowledgeable)"},
-    {"id": "Schedar", "label": "Schedar · 平稳均匀 (Even)"},
-    {"id": "Umbriel", "label": "Umbriel · 轻松 (Easy-going)"},
-    {"id": "Vindemiatrix", "label": "Vindemiatrix · 温柔 (Gentle)"},
-    {"id": "Zubenelgenubi", "label": "Zubenelgenubi · 随意自然 (Casual)"},
+    {"id": "Kore", "label": "Kore · 沉稳清晰", "labelEn": "Kore · Firm"},
+    {"id": "Aoede", "label": "Aoede · 柔和自然", "labelEn": "Aoede · Breezy"},
+    {"id": "Puck", "label": "Puck · 轻快活泼", "labelEn": "Puck · Upbeat"},
+    {"id": "Charon", "label": "Charon · 播音资讯", "labelEn": "Charon · Informative"},
+    {"id": "Zephyr", "label": "Zephyr · 明亮轻盈", "labelEn": "Zephyr · Bright"},
+    {"id": "Fenrir", "label": "Fenrir · 稳重磁性", "labelEn": "Fenrir · Excitable"},
+    {"id": "Leda", "label": "Leda · 年轻清澈", "labelEn": "Leda · Youthful"},
+    {"id": "Orus", "label": "Orus · 沉稳男声", "labelEn": "Orus · Firm"},
+    {"id": "Sulafat", "label": "Sulafat · 温暖亲和", "labelEn": "Sulafat · Warm"},
+    {"id": "Achernar", "label": "Achernar · 柔和低语", "labelEn": "Achernar · Soft"},
+    {"id": "Achird", "label": "Achird · 友好亲切", "labelEn": "Achird · Friendly"},
+    {"id": "Algenib", "label": "Algenib · 沙哑质感", "labelEn": "Algenib · Gravelly"},
+    {"id": "Algieba", "label": "Algieba · 顺滑舒缓", "labelEn": "Algieba · Smooth"},
+    {"id": "Alnilam", "label": "Alnilam · 坚定清晰", "labelEn": "Alnilam · Firm"},
+    {"id": "Autonoe", "label": "Autonoe · 明快", "labelEn": "Autonoe · Bright"},
+    {"id": "Callirrhoe", "label": "Callirrhoe · 随和放松", "labelEn": "Callirrhoe · Easy-going"},
+    {"id": "Despina", "label": "Despina · 柔顺", "labelEn": "Despina · Smooth"},
+    {"id": "Enceladus", "label": "Enceladus · 轻柔气息", "labelEn": "Enceladus · Breathy"},
+    {"id": "Erinome", "label": "Erinome · 清晰明朗", "labelEn": "Erinome · Clear"},
+    {"id": "Gacrux", "label": "Gacrux · 成熟稳健", "labelEn": "Gacrux · Mature"},
+    {"id": "Iapetus", "label": "Iapetus · 清晰", "labelEn": "Iapetus · Clear"},
+    {"id": "Laomedeia", "label": "Laomedeia · 轻快", "labelEn": "Laomedeia · Upbeat"},
+    {"id": "Pulcherrima", "label": "Pulcherrima · 干练直接", "labelEn": "Pulcherrima · Forward"},
+    {"id": "Rasalgethi", "label": "Rasalgethi · 讲解风格", "labelEn": "Rasalgethi · Informative"},
+    {"id": "Sadachbia", "label": "Sadachbia · 生动", "labelEn": "Sadachbia · Lively"},
+    {"id": "Sadaltager", "label": "Sadaltager · 博学沉稳", "labelEn": "Sadaltager · Knowledgeable"},
+    {"id": "Schedar", "label": "Schedar · 平稳均匀", "labelEn": "Schedar · Even"},
+    {"id": "Umbriel", "label": "Umbriel · 轻松", "labelEn": "Umbriel · Easy-going"},
+    {"id": "Vindemiatrix", "label": "Vindemiatrix · 温柔", "labelEn": "Vindemiatrix · Gentle"},
+    {"id": "Zubenelgenubi", "label": "Zubenelgenubi · 随意自然", "labelEn": "Zubenelgenubi · Casual"},
 ]
 
 GOOGLE_LANGS: list[dict[str, str]] = [
-    {"id": "auto", "label": "自动检测 (中/英/日)"},
-    {"id": "zh-CN", "label": "简体中文 (zh-CN)"},
-    {"id": "zh-TW", "label": "繁體中文 (zh-TW)"},
-    {"id": "en", "label": "English (en)"},
-    {"id": "ja", "label": "日本語 (ja)"},
-    {"id": "ko", "label": "한국어 (ko)"},
+    {"id": "auto", "label": "自动检测", "labelEn": "Auto detect"},
+    {"id": "zh-CN", "label": "简体中文 (zh-CN)", "labelEn": "Chinese Simplified (zh-CN)"},
+    {"id": "zh-TW", "label": "繁體中文 (zh-TW)", "labelEn": "Chinese Traditional (zh-TW)"},
+    {"id": "en", "label": "English (en)", "labelEn": "English (en)"},
+    {"id": "ja", "label": "日本語 (ja)", "labelEn": "Japanese (ja)"},
+    {"id": "ko", "label": "한국어 (ko)", "labelEn": "Korean (ko)"},
 ]
 
 CREATE_NO_WINDOW = 0x08000000
@@ -278,6 +281,35 @@ def safe_config(cfg: dict[str, Any]) -> dict[str, Any]:
     return s
 
 
+def normalize_language(raw: Any) -> str:
+    s = str(raw or "auto").strip().lower()
+    if s in ("", "auto"):
+        return "auto"
+    if s.startswith("zh"):
+        return "zh-CN"
+    if s.startswith("en"):
+        return "en"
+    raise ValueError(f"Unsupported language: {raw}")
+
+
+def resolve_ui_lang(cfg: Optional[dict[str, Any]] = None) -> str:
+    raw = str((cfg or load_config()).get("language") or "auto").strip().lower()
+    if raw.startswith("zh"):
+        return "zh-CN"
+    if raw.startswith("en"):
+        return "en"
+    if os.name == "nt":
+        try:
+            lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            if (lang_id & 0x3FF) == 0x04:
+                return "zh-CN"
+            return "en"
+        except Exception:
+            pass
+    loc = (locale.getlocale()[0] or "").lower()
+    return "zh-CN" if loc.startswith("zh") else "en"
+
+
 def apply_config_patch(patch: dict[str, Any], cfg: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Validate and atomically merge a partial config update onto the latest saved config."""
     if not isinstance(patch, dict):
@@ -287,7 +319,9 @@ def apply_config_patch(patch: dict[str, Any], cfg: Optional[dict[str, Any]] = No
         for k, v in patch.items():
             if k not in ALLOWED_CONFIG_KEYS:
                 continue
-            if k == "geminiApiKey":
+            if k == "language":
+                target[k] = normalize_language(v)
+            elif k == "geminiApiKey":
                 if v == "***SET***":
                     continue
                 target[k] = str(v or "").strip()
@@ -866,6 +900,11 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
     if not text:
         return ""
 
+    is_zh = bool(re.search(r"[\u4e00-\u9fff]", text))
+    code_one = "（此处省略一段代码）" if is_zh else "(code block omitted)"
+    code_many = "（此处省略多段代码）" if is_zh else "(code blocks omitted)"
+    trunc_note = " 后续内容较长，已自动省略。" if is_zh else " Remaining content omitted."
+
     s = text.replace("\r\n", "\n").replace("\r", "\n")
     s = re.sub(r"<plugin-card[^>]*>.*?</plugin-card>", "", s, flags=re.DOTALL | re.IGNORECASE)
     s = re.sub(r"</?(?:br|hr|div|span|p|details|summary|sup|sub|img|a)[^>]*>", " ", s, flags=re.IGNORECASE)
@@ -874,9 +913,9 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
         def _code_repl(match: re.Match[str]) -> str:
             block = match.group(0)
             if block.count("\n") >= 2:
-                return "\n（此处省略一段代码）\n"
+                return f"\n{code_one}\n"
             inner = re.sub(r"^```[^\n]*\n?|\n?```$", "", block).strip()
-            return f" {inner} " if len(inner) <= 40 else "\n（此处省略一段代码）\n"
+            return f" {inner} " if len(inner) <= 40 else f"\n{code_one}\n"
         s = re.sub(r"```[\s\S]*?```", _code_repl, s)
     else:
         s = re.sub(r"```[^\n]*\n?", "", s).replace("```", "")
@@ -891,7 +930,7 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
     s = re.sub(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$", "", s, flags=re.MULTILINE)
     s = re.sub(
         r"^\s*\|(.+)\|\s*$",
-        lambda m: "，".join(c.strip() for c in m.group(1).split("|") if c.strip()),
+        lambda m: ("，" if is_zh else ", ").join(c.strip() for c in m.group(1).split("|") if c.strip()),
         s,
         flags=re.MULTILINE,
     )
@@ -903,7 +942,7 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
     s = re.sub(r"__(.+?)__", r"\1", s)
     s = re.sub(r"~~(.+?)~~", r"\1", s)
     s = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", s)
-    s = re.sub(r"(?:（此处省略一段代码）\s*){2,}", "（此处省略多段代码）\n", s)
+    s = re.sub(rf"(?:{re.escape(code_one)}\s*){{2,}}", f"{code_many}\n", s)
 
     lines = [ln.strip() for ln in s.split("\n")]
     cleaned_lines: list[str] = []
@@ -927,7 +966,7 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
         last_break = max(cut.rfind("。"), cut.rfind("！"), cut.rfind("？"), cut.rfind("\n"), cut.rfind(". "))
         if last_break > max_chars * 0.5:
             cut = cut[: last_break + 1]
-        result = cut.rstrip() + " 后续内容较长，已自动省略。"
+        result = cut.rstrip() + trunc_note
 
     return result
 

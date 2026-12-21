@@ -1,4 +1,5 @@
 ﻿{
+  "language": "auto",
   "autoRead": true,
   "stopOnNewTurn": true,
   "engine": "auto",

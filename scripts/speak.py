@@ -71,6 +71,7 @@ def main() -> int:
 
     p_cfg = sub.add_parser("config")
     p_cfg.add_argument("--json-stdin", action="store_true")
+    p_cfg.add_argument("--language", choices=list(tts_engine.VALID_LANGUAGES), default=None)
     p_cfg.add_argument("--auto-read", choices=["on", "off"], default=None)
     p_cfg.add_argument("--stop-on-new-turn", choices=["on", "off"], default=None)
     p_cfg.add_argument("--engine", choices=ENGINES, default=None)
@@ -132,6 +133,7 @@ def main() -> int:
         cfg = tts_engine.load_config()
         _print_json({
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
+            "resolvedLanguage": tts_engine.resolve_ui_lang(cfg),
             "daemonAlive": bool(tts_engine.get_daemon_info()),
             "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "edgeAvailable": tts_engine.has_edge_tts(),
@@ -160,6 +162,7 @@ def main() -> int:
         ]
         out = {
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
+            "resolvedLanguage": tts_engine.resolve_ui_lang(cfg),
             "daemonAlive": bool(tts_engine.get_daemon_info()),
             "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "edgeAvailable": tts_engine.has_edge_tts(),
@@ -189,6 +192,8 @@ def main() -> int:
                 cfg = tts_engine.apply_config_patch(patch)
             else:
                 patch: dict = {}
+                if args.language is not None:
+                    patch["language"] = args.language
                 if args.auto_read is not None:
                     patch["autoRead"] = (args.auto_read == "on")
                 if args.stop_on_new_turn is not None:
@@ -248,6 +253,7 @@ def main() -> int:
         _print_json({
             "ok": True,
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
+            "resolvedLanguage": tts_engine.resolve_ui_lang(cfg),
             "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "edgeAvailable": tts_engine.has_edge_tts(),
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),

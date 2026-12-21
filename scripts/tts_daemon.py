@@ -141,6 +141,7 @@ def run_daemon(prewarm: bool = True) -> int:
                 out: dict[str, Any] = {
                     "ok": True,
                     "effectiveEngine": tts_engine.get_effective_engine(cfg),
+                    "resolvedLanguage": tts_engine.resolve_ui_lang(cfg),
                     "daemonAlive": True,
                     "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
                     "edgeAvailable": tts_engine.has_edge_tts(),
@@ -254,6 +255,7 @@ def run_daemon(prewarm: bool = True) -> int:
                 self._send_json(200, {
                     "ok": True,
                     "effectiveEngine": tts_engine.get_effective_engine(cfg),
+                    "resolvedLanguage": tts_engine.resolve_ui_lang(cfg),
                     "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
                     "edgeAvailable": tts_engine.has_edge_tts(),
                     "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),

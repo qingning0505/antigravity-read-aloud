@@ -79,6 +79,30 @@ class MarkdownCleaningAndChunkingTests(unittest.TestCase):
         self.assertIn("(code block omitted)", cleaned)
         self.assertNotIn("此处省略", cleaned)
 
+    def test_strips_commit_hashes_hex_colors_css_vars_and_noisy_inline_code(self) -> None:
+        md = (
+            "1. `0a6749d` 更新（深色 `#9AA0A6`、浅色 `#7F858D`，使用 `--color-background-primary` 与 `border-radius: 9999px`）\n"
+            "- 运行 `python -W error::ResourceWarning -m unittest discover -s tests -v` 并调用 `apply_config_patch()`\n"
+            "- 保留 `Edge`、`OneCore`、`zh-CN` 与 `v2.2.0`，裸哈希 fed41e5 和 UUID f514a3fe-3e4f-4386-aade-08f8ddcde664 也要过滤。"
+        )
+        cleaned = tts_engine.clean_markdown_for_speech(md, skip_code_blocks=True, max_chars=0)
+        for noisy in (
+            "0a6749d",
+            "fed41e5",
+            "f514a3fe",
+            "#9AA0A6",
+            "#7F858D",
+            "--color-background-primary",
+            "border-radius",
+            "ResourceWarning",
+            "apply_config_patch",
+        ):
+            self.assertNotIn(noisy, cleaned)
+        for kept in ("Edge", "OneCore", "zh-CN", "v2.2.0"):
+            self.assertIn(kept, cleaned)
+        self.assertNotIn("（）", cleaned)
+        self.assertNotIn("()", cleaned)
+
     def test_split_into_chunks_preserves_content(self) -> None:
         text = "第一句很短。第二句稍微长一点，包含逗号和分句，用来测试切分效果。第三句结尾！"
         chunks = tts_engine.split_into_chunks(text, max_len=25, first_max_len=10)
@@ -174,11 +198,19 @@ class SecurityAndInjectionTests(unittest.TestCase):
     def test_cdp_target_filter_and_inline_svg_in_bridge(self) -> None:
         ui_src = (REPO_ROOT / "sidecars" / "ui-bridge" / "ui-inject.js").read_text(encoding="utf-8")
         self.assertNotIn(".ra-gsym", ui_src)
+        self.assertNotIn("play_arrow", ui_src)
+        self.assertIn("play_circle", ui_src)
+        self.assertNotIn("mkIconAct(\"close\"", ui_src)
         self.assertIn("createElementNS", ui_src)
         self.assertIn("__RA_BRIDGE_NONCE__", ui_src)
         self.assertIn("border-radius: 9999px", ui_src)
         self.assertIn("composer-pill", ui_src)
         self.assertIn("ra-tooltip", ui_src)
+        self.assertIn("configLockUntil", ui_src)
+
+        main_src = (REPO_ROOT / "sidecars" / "ui-bridge" / "main.mjs").read_text(encoding="utf-8")
+        self.assertIn("isDaemonStale", main_src)
+        self.assertNotIn('st?.config?.language || "auto"', main_src)
 
         logo_src = (REPO_ROOT / "assets" / "logo.svg").read_text(encoding="utf-8")
         self.assertIn("#9AA0A6", logo_src)

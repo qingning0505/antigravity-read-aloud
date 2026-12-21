@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import datetime
@@ -32,7 +33,7 @@ import urllib.request
 import uuid
 import wave
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from xml.sax.saxutils import escape as xml_escape
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
@@ -42,7 +43,17 @@ TOKEN_FILE = STATE_DIR / "token.txt"
 PID_FILE = STATE_DIR / "player.pid"
 STATUS_FILE = STATE_DIR / "status.json"
 DAEMON_INFO_FILE = STATE_DIR / "daemon.json"
+MANUAL_ACTION_FILE = STATE_DIR / "manual_action.txt"
 LOG_FILE = STATE_DIR / "read_aloud.log"
+
+VALID_ENGINES = ("auto", "edge", "onecore", "kokoro", "gemini", "google", "sapi")
+ALLOWED_CONFIG_KEYS = {
+    "autoRead", "stopOnNewTurn", "engine", "fallbackOnError",
+    "kokoroModelDir", "kokoroVoice", "onecoreVoice",
+    "edgeVoice", "geminiApiKey", "geminiModels", "geminiVoice",
+    "geminiStylePrompt", "googleLang", "sapiVoice", "speed",
+    "pitch", "skipCodeBlocks", "maxChars", "minChars", "requestTimeoutSeconds",
+}
 
 DEFAULT_KOKORO_CANDIDATES = [
     str(PLUGIN_ROOT / "models" / "kokoro-multi-lang-v1_1"),
@@ -156,7 +167,9 @@ GOOGLE_LANGS: list[dict[str, str]] = [
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 
-# In-process caches (kept warm inside tts_daemon.py!)
+# In-process caches & locks (kept warm inside tts_daemon.py!)
+_CONFIG_LOCK = threading.Lock()
+_STATUS_LOCK = threading.Lock()
 _KOKORO_LOCK = threading.Lock()
 _KOKORO_INSTANCE: Any = None
 _KOKORO_DIR_LOADED: str = ""
@@ -166,6 +179,25 @@ _SAPI_VOICES_CACHE: Optional[list[dict[str, str]]] = None
 
 def ensure_state_dir() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def mark_manual_action() -> None:
+    try:
+        ensure_state_dir()
+        _atomic_write_text(MANUAL_ACTION_FILE, str(time.time()))
+    except Exception:
+        pass
 
 
 def log(msg: str) -> None:
@@ -227,10 +259,62 @@ def load_config() -> dict[str, Any]:
 
 
 def save_config(cfg: dict[str, Any]) -> None:
-    CONFIG_PATH.write_text(
-        json.dumps(cfg, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    with _CONFIG_LOCK:
+        _atomic_write_text(
+            CONFIG_PATH,
+            json.dumps(cfg, ensure_ascii=False, indent=2) + "\n",
+        )
+
+
+def safe_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    s = dict(cfg)
+    if s.get("geminiApiKey"):
+        s["geminiApiKey"] = "***SET***"
+    return s
+
+
+def apply_config_patch(patch: dict[str, Any], cfg: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Validate and atomically merge a partial config update onto the latest saved config."""
+    if not isinstance(patch, dict):
+        raise ValueError("Config patch must be a JSON object")
+    with _CONFIG_LOCK:
+        target = dict(cfg) if cfg is not None else load_config()
+        for k, v in patch.items():
+            if k not in ALLOWED_CONFIG_KEYS:
+                continue
+            if k == "geminiApiKey":
+                if v == "***SET***":
+                    continue
+                target[k] = str(v or "").strip()
+            elif k == "engine":
+                eng = str(v or "").lower().strip()
+                if eng not in VALID_ENGINES:
+                    raise ValueError(f"Unsupported engine: {v}")
+                target[k] = eng
+            elif k == "speed":
+                target[k] = round(max(0.5, min(2.0, float(v))), 2)
+            elif k == "pitch":
+                target[k] = max(-50, min(50, int(round(float(v)))))
+            elif k == "maxChars":
+                mc = int(v)
+                target[k] = 0 if mc <= 0 else max(100, min(50000, mc))
+            elif k == "minChars":
+                target[k] = max(1, min(100, int(v)))
+            elif k == "requestTimeoutSeconds":
+                target[k] = max(5, min(120, int(v)))
+            elif k in ("autoRead", "stopOnNewTurn", "fallbackOnError", "skipCodeBlocks"):
+                target[k] = bool(v)
+            elif k == "geminiModels":
+                if not isinstance(v, list) or not all(isinstance(m, str) and m.strip() for m in v):
+                    raise ValueError("geminiModels must be a non-empty list of model names")
+                target[k] = [m.strip() for m in v]
+            else:
+                target[k] = str(v) if v is not None else ""
+        _atomic_write_text(
+            CONFIG_PATH,
+            json.dumps(target, ensure_ascii=False, indent=2) + "\n",
+        )
+        return target
 
 
 def get_gemini_api_key(cfg: dict[str, Any]) -> str:
@@ -445,8 +529,9 @@ def _is_pid_alive(pid: int) -> bool:
 
 def write_status(data: dict[str, Any]) -> None:
     try:
-        ensure_state_dir()
-        STATUS_FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        with _STATUS_LOCK:
+            ensure_state_dir()
+            _atomic_write_text(STATUS_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:
         pass
 
@@ -478,7 +563,7 @@ def stop_playback() -> bool:
     ensure_state_dir()
     stopped = False
     try:
-        TOKEN_FILE.write_text("STOP", encoding="utf-8")
+        _atomic_write_text(TOKEN_FILE, "STOP")
     except Exception:
         pass
 
@@ -1336,6 +1421,70 @@ def play_audio_file(audio_path: Path, speed: float, my_token: str, stop_check=No
 # Orchestrated Fast-Start Pipelined Playback
 # ---------------------------------------------------------------------------
 
+def _play_chunks_pipelined(
+    chunks: list[str],
+    synth_fn: Callable[[str], Path],
+    play_speed: float,
+    max_workers: int,
+    prefetch: int,
+    token_for_player: str,
+    stop_check: Optional[Callable[[], bool]],
+    cancelled: Callable[[], bool],
+) -> bool:
+    """Synthesize chunks with bounded lookahead and cancel immediately on stop."""
+    if not chunks:
+        return True
+
+    pool = ThreadPoolExecutor(max_workers=max(1, max_workers))
+    window = max(1, prefetch)
+    queue: deque = deque()
+    next_idx = 0
+    completed_all = False
+
+    def submit_next() -> None:
+        nonlocal next_idx
+        while next_idx < len(chunks) and len(queue) < window and not cancelled():
+            queue.append(pool.submit(synth_fn, chunks[next_idx]))
+            next_idx += 1
+
+    try:
+        submit_next()
+        while queue:
+            if cancelled():
+                return False
+
+            fut = queue.popleft()
+            while not fut.done():
+                if cancelled():
+                    fut.cancel()
+                    return False
+                time.sleep(0.04)
+
+            audio_path = fut.result()
+            # Prefetch the next chunk while current chunk plays
+            submit_next()
+
+            try:
+                completed = play_audio_file(audio_path, play_speed, token_for_player, stop_check)
+            finally:
+                audio_path.unlink(missing_ok=True)
+            if not completed:
+                return False
+        completed_all = True
+        return True
+    finally:
+        for f in queue:
+            f.cancel()
+            if f.done() and not f.cancelled():
+                try:
+                    p = f.result()
+                    if isinstance(p, Path):
+                        p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        pool.shutdown(wait=completed_all, cancel_futures=True)
+
+
 def speak_text_sync(
     raw_text: str,
     cfg: Optional[dict[str, Any]] = None,
@@ -1363,7 +1512,7 @@ def speak_text_sync(
         clean_markdown_for_speech(
             raw_text,
             skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 1500)),
+            max_chars=int(cfg.get("maxChars", 0)),
         )
         if clean_markdown
         else raw_text.strip()
@@ -1375,14 +1524,15 @@ def speak_text_sync(
 
     ensure_state_dir()
     my_token = token_override or uuid.uuid4().hex
+    enforce_token = bool(register_pid or token_override)
     if register_pid:
-        TOKEN_FILE.write_text(my_token, encoding="utf-8")
-        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+        _atomic_write_text(TOKEN_FILE, my_token)
+        _atomic_write_text(PID_FILE, str(os.getpid()))
 
     def cancelled() -> bool:
         if stop_check and stop_check():
             return True
-        if register_pid and read_token() != my_token:
+        if enforce_token and read_token() != my_token:
             return True
         return False
 
@@ -1396,19 +1546,31 @@ def speak_text_sync(
     tmp_dir = Path(tempfile.mkdtemp(prefix="agy_tts_"))
     used_engine = engine
     preview = (text[:80] + "…") if len(text) > 80 else text
+    token_for_player = my_token if enforce_token else ""
 
-    def set_playing(eng: str, voice_label: str) -> None:
-        write_status({
-            "playing": True,
-            "pid": os.getpid(),
-            "engine": eng,
-            "voice": voice_label,
-            "convId": conv_id,
-            "stepIndex": step_index,
-            "replyKey": reply_key,
-            "preview": preview,
-            "startedAt": time.time(),
-        })
+    def set_playing(eng: str, voice_label: str) -> bool:
+        with _STATUS_LOCK:
+            if cancelled():
+                return False
+            ensure_state_dir()
+            _atomic_write_text(
+                STATUS_FILE,
+                json.dumps(
+                    {
+                        "playing": True,
+                        "pid": os.getpid(),
+                        "engine": eng,
+                        "voice": voice_label,
+                        "convId": conv_id,
+                        "stepIndex": step_index,
+                        "replyKey": reply_key,
+                        "preview": preview,
+                        "startedAt": time.time(),
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            return True
 
     def cleanup() -> None:
         try:
@@ -1423,8 +1585,16 @@ def speak_text_sync(
                     PID_FILE.unlink(missing_ok=True)
             except Exception:
                 pass
-        if not cancelled():
-            write_status({"playing": False, "finishedAt": time.time()})
+        with _STATUS_LOCK:
+            if not cancelled():
+                try:
+                    ensure_state_dir()
+                    _atomic_write_text(
+                        STATUS_FILE,
+                        json.dumps({"playing": False, "finishedAt": time.time()}, ensure_ascii=False),
+                    )
+                except Exception:
+                    pass
 
     try:
         all_engines = ["edge", "onecore", "kokoro", "google", "sapi"]
@@ -1441,151 +1611,76 @@ def speak_text_sync(
 
             used_engine = current_eng
             try:
-                if current_eng == "onecore":
-                    voice = voice_override or str(cfg.get("onecoreVoice") or "Microsoft Yaoyao")
-                    # Instant ~58ms synthesis -> split nicely so interruption is super responsive
-                    chunks = split_into_chunks(text, max_len=280, first_max_len=60)
-                    set_playing("onecore", voice)
-                    log(f"Speaking via Windows OneCore ({voice}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
-
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        futures = [
-                            pool.submit(synthesize_onecore_wav, ch, voice, speed, pitch, tmp_dir)
-                            for ch in chunks
-                        ]
-                        for fut in futures:
-                            if cancelled():
-                                return {"ok": True, "interrupted": True, "engine": "onecore"}
-                            audio_path = fut.result()
-                            try:
-                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
-                            finally:
-                                audio_path.unlink(missing_ok=True)
-                            if not completed:
-                                return {"ok": True, "interrupted": True, "engine": "onecore"}
-                    return {"ok": True, "engine": "onecore", "voice": voice, "chars": len(text)}
-
-                if current_eng == "kokoro":
-                    model_dir = resolve_kokoro_dir(cfg)
-                    if not has_sherpa_onnx() or model_dir is None:
-                        raise RuntimeError("Kokoro local model or sherpa-onnx not available")
-                    voice = voice_override or str(cfg.get("kokoroVoice") or "45")
-                    # Ultra-short opening clause (28 chars) -> starts ~3x faster while next sentences generate!
-                    chunks = split_into_chunks(text, max_len=90, first_max_len=28)
-                    set_playing("kokoro", f"sid:{voice}")
-                    log(f"Speaking via Kokoro Local ({voice}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
-
-                    # Single worker thread so ONNX CPU threads don't thrash each other, pipelining chunk N+1 while chunk N plays!
-                    with ThreadPoolExecutor(max_workers=1) as pool:
-                        futures = [
-                            pool.submit(synthesize_kokoro, ch, model_dir, voice, speed, pitch, tmp_dir)
-                            for ch in chunks
-                        ]
-                        for fut in futures:
-                            if cancelled():
-                                return {"ok": True, "interrupted": True, "engine": "kokoro"}
-                            audio_path = fut.result()
-                            try:
-                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
-                            finally:
-                                audio_path.unlink(missing_ok=True)
-                            if not completed:
-                                return {"ok": True, "interrupted": True, "engine": "kokoro"}
-                    return {"ok": True, "engine": "kokoro", "voice": voice, "chars": len(text)}
-
                 if current_eng == "edge":
                     if not has_edge_tts():
                         raise RuntimeError("edge-tts package not installed")
                     voice = voice_override or str(cfg.get("edgeVoice") or "zh-CN-XiaoxiaoNeural")
-                    # Short first clause (32 chars) cuts initial wait dramatically!
-                    chunks = split_into_chunks(text, max_len=260, first_max_len=32)
-                    set_playing("edge", voice)
-                    log(f"Speaking via Edge Neural ({voice}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
-
-                    with ThreadPoolExecutor(max_workers=3) as pool:
-                        futures = [
-                            pool.submit(synthesize_edge_tts, ch, voice, speed, pitch, tmp_dir)
-                            for ch in chunks
-                        ]
-                        for fut in futures:
-                            if cancelled():
-                                return {"ok": True, "interrupted": True, "engine": "edge"}
-                            audio_path = fut.result()
-                            try:
-                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
-                            finally:
-                                audio_path.unlink(missing_ok=True)
-                            if not completed:
-                                return {"ok": True, "interrupted": True, "engine": "edge"}
-                    return {"ok": True, "engine": "edge", "voice": voice, "chars": len(text)}
-
-                if current_eng == "gemini":
+                    chunks = split_into_chunks(text, max_len=280, first_max_len=40)
+                    voice_label = voice
+                    synth_fn = lambda ch, v=voice: synthesize_edge_tts(ch, v, speed, pitch, tmp_dir)
+                    play_speed, workers, prefetch = 1.0, 2, 2
+                elif current_eng == "onecore":
+                    voice = voice_override or str(cfg.get("onecoreVoice") or "Microsoft Yaoyao")
+                    chunks = split_into_chunks(text, max_len=320, first_max_len=70)
+                    voice_label = voice
+                    synth_fn = lambda ch, v=voice: synthesize_onecore_wav(ch, v, speed, pitch, tmp_dir)
+                    play_speed, workers, prefetch = 1.0, 1, 2
+                elif current_eng == "kokoro":
+                    model_dir = resolve_kokoro_dir(cfg)
+                    if not has_sherpa_onnx() or model_dir is None:
+                        raise RuntimeError("Kokoro local model or sherpa-onnx not available")
+                    voice = voice_override or str(cfg.get("kokoroVoice") or "45")
+                    chunks = split_into_chunks(text, max_len=120, first_max_len=64)
+                    voice_label = f"sid:{voice}"
+                    synth_fn = lambda ch, md=model_dir, v=voice: synthesize_kokoro(ch, md, v, speed, pitch, tmp_dir)
+                    play_speed, workers, prefetch = 1.0, 1, 2
+                elif current_eng == "gemini":
                     api_key = get_gemini_api_key(cfg)
                     if not api_key:
                         raise RuntimeError("GEMINI_API_KEY not set")
                     models = list(cfg.get("geminiModels") or DEFAULT_CONFIG["geminiModels"])
                     voice = voice_override or str(cfg.get("geminiVoice") or "Kore")
                     style_prompt = str(cfg.get("geminiStylePrompt") or "")
-                    chunks = split_into_chunks(text, max_len=450, first_max_len=80)
-                    set_playing("gemini", voice)
-                    log(f"Speaking via Gemini ({models[0]}, voice={voice}, {len(chunks)} chunks)")
-
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        futures = [
-                            pool.submit(synthesize_gemini, ch, api_key, models, voice, style_prompt, timeout, tmp_dir)
-                            for ch in chunks
-                        ]
-                        for fut in futures:
-                            if cancelled():
-                                return {"ok": True, "interrupted": True, "engine": "gemini"}
-                            audio_path = fut.result()
-                            try:
-                                completed = play_audio_file(audio_path, speed, my_token if register_pid else "", stop_check)
-                            finally:
-                                audio_path.unlink(missing_ok=True)
-                            if not completed:
-                                return {"ok": True, "interrupted": True, "engine": "gemini"}
-                    return {"ok": True, "engine": "gemini", "voice": voice, "chars": len(text)}
-
-                if current_eng == "google":
-                    chunks = split_into_chunks(text, max_len=140, first_max_len=36)
-                    set_playing("google", google_lang)
-                    log(f"Speaking via Google TTS ({len(chunks)} chunks, speed={speed})")
-
-                    with ThreadPoolExecutor(max_workers=3) as pool:
-                        futures = [
-                            pool.submit(synthesize_google_tts, ch, detect_chunk_lang(ch, google_lang), timeout, tmp_dir)
-                            for ch in chunks
-                        ]
-                        for fut in futures:
-                            if cancelled():
-                                return {"ok": True, "interrupted": True, "engine": "google"}
-                            audio_path = fut.result()
-                            try:
-                                completed = play_audio_file(audio_path, speed, my_token if register_pid else "", stop_check)
-                            finally:
-                                audio_path.unlink(missing_ok=True)
-                            if not completed:
-                                return {"ok": True, "interrupted": True, "engine": "google"}
-                    return {"ok": True, "engine": "google", "chars": len(text)}
-
-                if current_eng == "sapi":
+                    chunks = split_into_chunks(text, max_len=500, first_max_len=100)
+                    voice_label = voice
+                    synth_fn = lambda ch, k=api_key, ms=models, v=voice, sp=style_prompt: synthesize_gemini(
+                        ch, k, ms, v, sp, timeout, tmp_dir
+                    )
+                    play_speed, workers, prefetch = speed, 2, 2
+                elif current_eng == "google":
+                    voice = google_lang
+                    chunks = split_into_chunks(text, max_len=150, first_max_len=45)
+                    voice_label = google_lang
+                    synth_fn = lambda ch, gl=google_lang: synthesize_google_tts(
+                        ch, detect_chunk_lang(ch, gl), timeout, tmp_dir
+                    )
+                    play_speed, workers, prefetch = speed, 2, 2
+                elif current_eng == "sapi":
                     voice = voice_override or str(cfg.get("sapiVoice") or "")
-                    chunks = split_into_chunks(text, max_len=350, first_max_len=60)
-                    set_playing("sapi", voice or "Windows Default")
-                    log(f"Speaking via Windows SAPI (voice={voice or 'default'}, speed={speed}, pitch={pitch}Hz)")
+                    chunks = split_into_chunks(text, max_len=360, first_max_len=80)
+                    voice_label = voice or "Windows Default"
+                    synth_fn = lambda ch, v=voice: synthesize_sapi_wav(ch, v, speed, pitch, tmp_dir)
+                    play_speed, workers, prefetch = 1.0, 1, 1
+                else:
+                    raise RuntimeError(f"Unknown engine: {current_eng}")
 
-                    for ch in chunks:
-                        if cancelled():
-                            return {"ok": True, "interrupted": True, "engine": "sapi"}
-                        audio_path = synthesize_sapi_wav(ch, voice, speed, pitch, tmp_dir)
-                        try:
-                            completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
-                        finally:
-                            audio_path.unlink(missing_ok=True)
-                        if not completed:
-                            return {"ok": True, "interrupted": True, "engine": "sapi"}
-                    return {"ok": True, "engine": "sapi", "voice": voice, "chars": len(text)}
+                if not set_playing(current_eng, voice_label):
+                    return {"ok": True, "interrupted": True, "engine": current_eng}
+                log(f"Speaking via {current_eng} ({voice_label}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
+
+                completed = _play_chunks_pipelined(
+                    chunks=chunks,
+                    synth_fn=synth_fn,
+                    play_speed=play_speed,
+                    max_workers=workers,
+                    prefetch=prefetch,
+                    token_for_player=token_for_player,
+                    stop_check=stop_check,
+                    cancelled=cancelled,
+                )
+                if not completed:
+                    return {"ok": True, "interrupted": True, "engine": current_eng}
+                return {"ok": True, "engine": current_eng, "voice": voice_label, "chars": len(text)}
 
             except Exception as e:
                 last_error = e

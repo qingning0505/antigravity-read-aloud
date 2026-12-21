@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Standalone Desktop Floating GUI for Antigravity Read Aloud Studio.
+Standalone Desktop Floating GUI for Antigravity Read Aloud Studio (v2.1).
 Pure Python Tkinter (zero extra GUI dependencies).
 Features:
   - Always-on-top toggle & compact floating toolbar mode
-  - All 4 TTS engines: Edge Neural, Gemini Studio, Google Zero-Key, Windows SAPI
+  - All 6 TTS engines: Edge Neural, Windows OneCore, Kokoro Local, Gemini Studio, Google, SAPI
   - Dynamic voice picker per engine
-  - Live Speed (0.5x - 2.0x) and Pitch (-50Hz - +50Hz) sliders
+  - Debounced live Speed (0.5x - 2.0x) and Pitch (-50Hz - +50Hz) sliders
   - Per-reply playback list from Antigravity's latest conversation
   - One-click Play Latest Reply, Play Clipboard, Stop, Preview Voice
 """
@@ -32,11 +32,11 @@ OK = "#22c55e"
 DANGER = "#ef4444"
 
 ENGINE_LABELS = [
-    ("auto", "Auto"),
-    ("kokoro", "Kokoro本地"),
-    ("onecore", "OneCore极速"),
-    ("edge", "Edge神经"),
-    ("gemini", "Gemini"),
+    ("auto", "Auto 智能"),
+    ("edge", "Edge 神经"),
+    ("onecore", "OneCore 极速"),
+    ("kokoro", "Kokoro 本地"),
+    ("gemini", "Gemini 云端"),
     ("google", "Google"),
     ("sapi", "SAPI"),
 ]
@@ -69,6 +69,8 @@ class ReadAloudApp(tk.Tk):
         self.gemini_key_var = tk.StringVar(value="")
 
         self._voice_id_map: dict[str, str] = {}
+        self._speed_job: str | None = None
+        self._pitch_job: str | None = None
         self._setup_style()
         self._build_ui()
         self._load_async_data()
@@ -156,10 +158,13 @@ class ReadAloudApp(tk.Tk):
 
         eng_row = tk.Frame(eng_card, bg=BG2)
         eng_row.pack(fill="x", pady=(6, 6))
+        for col in range(4):
+            eng_row.columnconfigure(col, weight=1)
         self.engine_buttons: dict[str, tk.Button] = {}
-        for eid, elabel in ENGINE_LABELS:
-            b = self._btn(eng_row, elabel, lambda e=eid: self._select_engine(e), padx=7, pady=4)
-            b.pack(side="left", padx=(0, 4))
+        for idx, (eid, elabel) in enumerate(ENGINE_LABELS):
+            r, c = divmod(idx, 4)
+            b = self._btn(eng_row, elabel, lambda e=eid: self._select_engine(e), padx=6, pady=4)
+            b.grid(row=r, column=c, sticky="ew", padx=(0, 4 if c < 3 else 0), pady=(0, 4 if r == 0 else 0))
             self.engine_buttons[eid] = b
 
         voice_row = tk.Frame(eng_card, bg=BG2)
@@ -199,7 +204,7 @@ class ReadAloudApp(tk.Tk):
 
         pt_head = tk.Frame(sl_card, bg=BG2)
         pt_head.pack(fill="x")
-        tk.Label(pt_head, text="音高 (Pitch · Edge / SAPI 原生)", bg=BG2, fg=FG, font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(pt_head, text="音高 (Pitch · Edge / OneCore / SAPI)", bg=BG2, fg=FG, font=("Segoe UI", 9, "bold")).pack(side="left")
         self.pitch_lbl = tk.Label(pt_head, text=f"{self.pitch_var.get():+d} Hz", bg=BG2, fg=ACCENT, font=("Segoe UI", 9, "bold"))
         self.pitch_lbl.pack(side="right")
 
@@ -309,10 +314,15 @@ class ReadAloudApp(tk.Tk):
             else:
                 btn.configure(bg=BG3, fg=FG)
 
+    def _apply_patch(self, patch: dict) -> None:
+        try:
+            self.cfg = tts_engine.apply_config_patch(patch)
+        except Exception as e:
+            self.status_lbl.configure(text=f"保存失败: {e}", fg=DANGER)
+
     def _select_engine(self, engine_id: str) -> None:
         self.engine_var.set(engine_id)
-        self.cfg["engine"] = engine_id
-        tts_engine.save_config(self.cfg)
+        self._apply_patch({"engine": engine_id})
         self._refresh_engine_buttons()
         self._populate_voices()
 
@@ -320,18 +330,18 @@ class ReadAloudApp(tk.Tk):
         eff = tts_engine.get_effective_engine(self.cfg)
         self._voice_id_map.clear()
 
-        if eff == "kokoro":
-            self.voice_title_lbl.configure(text="Kokoro 音色：")
-            items = tts_engine.KOKORO_VOICES
-            cur_id = str(self.cfg.get("kokoroVoice") or "45")
+        if eff == "edge":
+            self.voice_title_lbl.configure(text="Edge 音色：")
+            items = tts_engine.EDGE_VOICES
+            cur_id = str(self.cfg.get("edgeVoice") or "zh-CN-XiaoxiaoNeural")
         elif eff == "onecore":
             self.voice_title_lbl.configure(text="OneCore 音色：")
             items = self.onecore_voices or [{"id": "Microsoft Yaoyao", "label": "Microsoft Yaoyao (zh-CN)"}]
             cur_id = str(self.cfg.get("onecoreVoice") or "Microsoft Yaoyao")
-        elif eff == "edge":
-            self.voice_title_lbl.configure(text="Edge 音色：")
-            items = tts_engine.EDGE_VOICES
-            cur_id = str(self.cfg.get("edgeVoice") or "zh-CN-XiaoxiaoNeural")
+        elif eff == "kokoro":
+            self.voice_title_lbl.configure(text="Kokoro 音色：")
+            items = tts_engine.KOKORO_VOICES
+            cur_id = str(self.cfg.get("kokoroVoice") or "45")
         elif eff == "gemini":
             self.voice_title_lbl.configure(text="Gemini 音色：")
             items = tts_engine.GEMINI_PREBUILT_VOICES
@@ -364,44 +374,41 @@ class ReadAloudApp(tk.Tk):
         lbl = self.voice_var.get()
         vid = self._voice_id_map.get(lbl, lbl)
         eff = tts_engine.get_effective_engine(self.cfg)
-        if eff == "kokoro":
-            self.cfg["kokoroVoice"] = vid
-        elif eff == "onecore":
-            self.cfg["onecoreVoice"] = vid
-        elif eff == "edge":
-            self.cfg["edgeVoice"] = vid
-        elif eff == "gemini":
-            self.cfg["geminiVoice"] = vid
-        elif eff == "google":
-            self.cfg["googleLang"] = vid
-        else:
-            self.cfg["sapiVoice"] = vid
-        tts_engine.save_config(self.cfg)
+        key_map = {
+            "edge": "edgeVoice",
+            "onecore": "onecoreVoice",
+            "kokoro": "kokoroVoice",
+            "gemini": "geminiVoice",
+            "google": "googleLang",
+        }
+        self._apply_patch({key_map.get(eff, "sapiVoice"): vid})
 
     def _on_speed_slide(self, val: str) -> None:
         sp = round(float(val), 2)
         self.speed_lbl.configure(text=f"{sp:.2f}x")
-        self.cfg["speed"] = sp
-        tts_engine.save_config(self.cfg)
+        if self._speed_job is not None:
+            self.after_cancel(self._speed_job)
+        self._speed_job = self.after(200, lambda v=sp: self._apply_patch({"speed": v}))
 
     def _on_pitch_slide(self, val: str) -> None:
         pt = int(float(val))
         self.pitch_lbl.configure(text=f"{pt:+d} Hz")
-        self.cfg["pitch"] = pt
-        tts_engine.save_config(self.cfg)
+        if self._pitch_job is not None:
+            self.after_cancel(self._pitch_job)
+        self._pitch_job = self.after(200, lambda v=pt: self._apply_patch({"pitch": v}))
 
     def _save_toggles(self) -> None:
-        self.cfg["autoRead"] = bool(self.auto_read_var.get())
-        self.cfg["stopOnNewTurn"] = bool(self.stop_turn_var.get())
-        self.cfg["skipCodeBlocks"] = bool(self.skip_code_var.get())
-        tts_engine.save_config(self.cfg)
+        self._apply_patch({
+            "autoRead": bool(self.auto_read_var.get()),
+            "stopOnNewTurn": bool(self.stop_turn_var.get()),
+            "skipCodeBlocks": bool(self.skip_code_var.get()),
+        })
 
     def _save_gemini_key(self) -> None:
         key = self.gemini_key_var.get().strip()
         if not key:
             return
-        self.cfg["geminiApiKey"] = key
-        tts_engine.save_config(self.cfg)
+        self._apply_patch({"geminiApiKey": key})
         self.gemini_key_var.set("")
         self.status_lbl.configure(text="✓ Gemini Key 已保存", fg=OK)
 
@@ -430,11 +437,13 @@ class ReadAloudApp(tk.Tk):
             self.status_lbl.configure(text="暂无可朗读回复", fg=DANGER)
             return
         r = reps[0]
+        self.cfg = tts_engine.load_config()
         cleaned = tts_engine.clean_markdown_for_speech(
             r["rawContent"],
             skip_code_blocks=bool(self.cfg.get("skipCodeBlocks", True)),
-            max_chars=int(self.cfg.get("maxChars", 1500)),
+            max_chars=int(self.cfg.get("maxChars", 0)),
         )
+        tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(cleaned, conv_id=data.get("conversationId", ""), step_index=r["stepIndex"], raw=True)
 
     def _play_selected_reply(self) -> None:
@@ -446,11 +455,13 @@ class ReadAloudApp(tk.Tk):
         if idx >= len(self.replies):
             return
         r = self.replies[idx]
+        self.cfg = tts_engine.load_config()
         cleaned = tts_engine.clean_markdown_for_speech(
             r["rawContent"],
             skip_code_blocks=bool(self.cfg.get("skipCodeBlocks", True)),
-            max_chars=int(self.cfg.get("maxChars", 1500)),
+            max_chars=int(self.cfg.get("maxChars", 0)),
         )
+        tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(cleaned, conv_id=self.active_conv_id, step_index=r["stepIndex"], raw=True)
 
     def _play_clipboard(self) -> None:
@@ -458,20 +469,24 @@ class ReadAloudApp(tk.Tk):
         if not txt:
             self.status_lbl.configure(text="剪贴板为空", fg=DANGER)
             return
+        self.cfg = tts_engine.load_config()
         cleaned = tts_engine.clean_markdown_for_speech(
             txt,
             skip_code_blocks=bool(self.cfg.get("skipCodeBlocks", True)),
-            max_chars=int(self.cfg.get("maxChars", 1500)),
+            max_chars=int(self.cfg.get("maxChars", 0)),
         )
+        tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(cleaned, raw=True)
 
     def _preview(self) -> None:
+        tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(
             "你好，这是 Antigravity 朗读控制台的试听语音，当前语速与音高设置已生效。",
             raw=True,
         )
 
     def _stop(self) -> None:
+        tts_engine.mark_manual_action()
         tts_engine.stop_playback()
         self.status_lbl.configure(text="● 已停止", fg=FG2)
 
@@ -482,6 +497,7 @@ class ReadAloudApp(tk.Tk):
             v = st.get("voice", "")
             self.status_lbl.configure(text=f"🔊 朗读中 ({eng} · {v})", fg=OK)
         else:
+            self.cfg = tts_engine.load_config()
             eff = tts_engine.get_effective_engine(self.cfg)
             self.status_lbl.configure(text=f"● 就绪 · {eff}", fg=FG2)
         self.after(900, self._poll_status)

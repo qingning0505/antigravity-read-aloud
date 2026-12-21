@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tts_engine  # noqa: E402
 
 LAST_SPOKEN_FILE = tts_engine.STATE_DIR / "last_spoken.json"
-MANUAL_ACTION_FILE = tts_engine.STATE_DIR / "manual_action.txt"
+MANUAL_ACTION_FILE = tts_engine.MANUAL_ACTION_FILE
 
 
 def _emit_allow() -> None:
@@ -25,35 +25,47 @@ def _emit_allow() -> None:
     sys.stdout.flush()
 
 
+def _read_tail_lines(path: Path, max_bytes: int) -> tuple[list[str], bool]:
+    """Read up to max_bytes from the tail of a file; returns (lines, reached_start)."""
+    size = path.stat().st_size
+    if size <= max_bytes:
+        return path.read_text(encoding="utf-8", errors="ignore").splitlines(), True
+    with open(path, "rb") as f:
+        f.seek(size - max_bytes)
+        raw = f.read(max_bytes)
+    text = raw.decode("utf-8", errors="ignore")
+    lines = text.splitlines()
+    # Drop first partial line when starting mid-file
+    return lines[1:] if len(lines) > 1 else lines, False
+
+
 def _extract_latest_reply_from_file(path: Path) -> Optional[tuple[int, str]]:
     if not path.exists():
         return None
     try:
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        for window in (65_536, 524_288, 2_097_152, 1 << 30):
+            lines, reached_start = _read_tail_lines(path, window)
+            for raw in reversed(lines):
+                if '"USER_INPUT"' not in raw and '"PLANNER_RESPONSE"' not in raw:
+                    continue
+                try:
+                    rec = json.loads(raw)
+                except Exception:
+                    continue
+
+                rec_type = rec.get("type")
+                if rec_type == "USER_INPUT":
+                    return None
+
+                if rec.get("source") == "MODEL" and rec_type == "PLANNER_RESPONSE":
+                    content = rec.get("content")
+                    if isinstance(content, str) and content.strip():
+                        step_idx = int(rec.get("step_index", -1))
+                        return step_idx, content
+            if reached_start:
+                break
     except Exception as e:
         tts_engine.log(f"hook_stop failed reading {path}: {e}")
-        return None
-
-    for raw in reversed(lines):
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            rec = json.loads(raw)
-        except Exception:
-            continue
-
-        rec_type = rec.get("type")
-        if rec_type == "USER_INPUT":
-            # Stop searching past the current turn's user message
-            break
-
-        if rec.get("source") == "MODEL" and rec_type == "PLANNER_RESPONSE":
-            content = rec.get("content")
-            if isinstance(content, str) and content.strip():
-                step_idx = int(rec.get("step_index", -1))
-                return step_idx, content
-
     return None
 
 
@@ -159,7 +171,7 @@ def main() -> int:
         cleaned = tts_engine.clean_markdown_for_speech(
             content,
             skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 1500)),
+            max_chars=int(cfg.get("maxChars", 0)),
         )
         if len(cleaned) < int(cfg.get("minChars", 2)):
             _emit_allow()
@@ -168,7 +180,7 @@ def main() -> int:
         if conv_id and step_idx >= 0:
             _mark_spoken(conv_id, step_idx)
 
-        tts_engine.spawn_detached_worker(cleaned, conv_id=conv_id, step_index=step_idx, raw=True)
+        tts_engine.spawn_detached_worker(cleaned, conv_id=conv_id, step_index=step_idx, raw=True, manual=False)
         tts_engine.log(f"hook_stop spawned worker (step={step_idx}, chars={len(cleaned)})")
     except Exception as e:
         tts_engine.log(f"hook_stop error: {e}")

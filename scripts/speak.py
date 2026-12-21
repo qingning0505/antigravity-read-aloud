@@ -11,31 +11,18 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tts_engine  # noqa: E402
 
-ENGINES = ["auto", "kokoro", "onecore", "edge", "gemini", "google", "sapi"]
+ENGINES = list(tts_engine.VALID_ENGINES)
 
 
 def _print_json(data: dict) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(data, ensure_ascii=False, indent=2))
-
-
-def _mark_manual_action() -> None:
-    tts_engine.ensure_state_dir()
-    (tts_engine.STATE_DIR / "manual_action.txt").write_text(str(time.time()), encoding="utf-8")
-
-
-def _safe_config(cfg: dict) -> dict:
-    safe = dict(cfg)
-    if safe.get("geminiApiKey"):
-        safe["geminiApiKey"] = "***SET***"
-    return safe
 
 
 def main() -> int:
@@ -106,7 +93,7 @@ def main() -> int:
 
     if args.cmd == "stop":
         stopped = tts_engine.stop_playback()
-        _mark_manual_action()
+        tts_engine.mark_manual_action()
         _print_json({"ok": True, "stopped": stopped})
         return 0
 
@@ -151,7 +138,7 @@ def main() -> int:
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
             "playback": tts_engine.get_playback_status(),
             "configPath": str(tts_engine.CONFIG_PATH),
-            "config": _safe_config(cfg),
+            "config": tts_engine.safe_config(cfg),
         })
         return 0
 
@@ -178,16 +165,16 @@ def main() -> int:
             "edgeAvailable": tts_engine.has_edge_tts(),
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
             "playback": tts_engine.get_playback_status(),
-            "config": _safe_config(cfg),
+            "config": tts_engine.safe_config(cfg),
             "conversations": convs,
             "activeConversationId": replies_data.get("conversationId", ""),
             "replies": compact_replies,
         }
         if args.include_voices:
             out["voices"] = {
-                "kokoro": tts_engine.KOKORO_VOICES,
-                "onecore": tts_engine.list_onecore_voices(),
                 "edge": tts_engine.EDGE_VOICES,
+                "onecore": tts_engine.list_onecore_voices(),
+                "kokoro": tts_engine.KOKORO_VOICES,
                 "gemini": tts_engine.GEMINI_PREBUILT_VOICES,
                 "google": tts_engine.GOOGLE_LANGS,
                 "sapi": tts_engine.list_sapi_voices(),
@@ -196,85 +183,75 @@ def main() -> int:
         return 0
 
     if args.cmd == "config":
-        cfg = tts_engine.load_config()
-        if args.json_stdin:
-            patch = json.loads(sys.stdin.read() or "{}")
-            allowed = {
-                "autoRead", "stopOnNewTurn", "engine", "fallbackOnError",
-                "kokoroModelDir", "kokoroVoice", "onecoreVoice",
-                "edgeVoice", "geminiApiKey", "geminiModels", "geminiVoice",
-                "geminiStylePrompt", "googleLang", "sapiVoice", "speed",
-                "pitch", "skipCodeBlocks", "maxChars", "minChars",
-            }
-            for k, v in patch.items():
-                if k not in allowed:
-                    continue
-                if k == "geminiApiKey" and v == "***SET***":
-                    continue
-                if k == "speed":
-                    cfg[k] = max(0.5, min(2.0, float(v)))
-                elif k == "pitch":
-                    cfg[k] = max(-50, min(50, int(round(float(v)))))
-                elif k == "maxChars":
-                    cfg[k] = max(100, min(20000, int(v)))
-                else:
-                    cfg[k] = v
-        else:
-            if args.auto_read is not None:
-                cfg["autoRead"] = (args.auto_read == "on")
-            if args.stop_on_new_turn is not None:
-                cfg["stopOnNewTurn"] = (args.stop_on_new_turn == "on")
-            if args.engine is not None:
-                cfg["engine"] = args.engine
-            if args.kokoro_voice is not None:
-                cfg["kokoroVoice"] = args.kokoro_voice
-            if args.onecore_voice is not None:
-                cfg["onecoreVoice"] = args.onecore_voice
-            if args.edge_voice is not None:
-                cfg["edgeVoice"] = args.edge_voice
-            if args.gemini_voice is not None:
-                cfg["geminiVoice"] = args.gemini_voice
-            if args.sapi_voice is not None:
-                cfg["sapiVoice"] = args.sapi_voice
-            if args.voice is not None:
-                eff = tts_engine.get_effective_engine(cfg)
-                key_map = {
-                    "kokoro": "kokoroVoice",
-                    "onecore": "onecoreVoice",
-                    "edge": "edgeVoice",
-                    "gemini": "geminiVoice",
-                    "sapi": "sapiVoice",
-                    "google": "googleLang",
-                }
-                cfg[key_map.get(eff, "edgeVoice")] = args.voice
-            if args.speed is not None:
-                cfg["speed"] = max(0.5, min(2.0, float(args.speed)))
-            if args.pitch is not None:
-                cfg["pitch"] = max(-50, min(50, int(args.pitch)))
-            if args.max_chars is not None:
-                cfg["maxChars"] = max(100, int(args.max_chars))
-            if args.skip_code is not None:
-                cfg["skipCodeBlocks"] = (args.skip_code == "on")
-            if args.gemini_api_key is not None:
-                cfg["geminiApiKey"] = args.gemini_api_key.strip()
-            if args.gemini_model is not None:
-                models = [args.gemini_model.strip()]
-                for m in cfg.get("geminiModels", []):
-                    if m not in models:
-                        models.append(m)
-                cfg["geminiModels"] = models
-            if args.gemini_style is not None:
-                cfg["geminiStylePrompt"] = args.gemini_style
-            if args.google_lang is not None:
-                cfg["googleLang"] = args.google_lang
+        try:
+            if args.json_stdin:
+                patch = json.loads(sys.stdin.read() or "{}")
+                cfg = tts_engine.apply_config_patch(patch)
+            else:
+                patch: dict = {}
+                if args.auto_read is not None:
+                    patch["autoRead"] = (args.auto_read == "on")
+                if args.stop_on_new_turn is not None:
+                    patch["stopOnNewTurn"] = (args.stop_on_new_turn == "on")
+                if args.engine is not None:
+                    patch["engine"] = args.engine
+                if args.kokoro_voice is not None:
+                    patch["kokoroVoice"] = args.kokoro_voice
+                if args.onecore_voice is not None:
+                    patch["onecoreVoice"] = args.onecore_voice
+                if args.edge_voice is not None:
+                    patch["edgeVoice"] = args.edge_voice
+                if args.gemini_voice is not None:
+                    patch["geminiVoice"] = args.gemini_voice
+                if args.sapi_voice is not None:
+                    patch["sapiVoice"] = args.sapi_voice
+                if args.voice is not None:
+                    cur = tts_engine.load_config()
+                    if args.engine is not None:
+                        cur["engine"] = args.engine
+                    eff = tts_engine.get_effective_engine(cur)
+                    key_map = {
+                        "edge": "edgeVoice",
+                        "onecore": "onecoreVoice",
+                        "kokoro": "kokoroVoice",
+                        "gemini": "geminiVoice",
+                        "sapi": "sapiVoice",
+                        "google": "googleLang",
+                    }
+                    patch[key_map.get(eff, "edgeVoice")] = args.voice
+                if args.speed is not None:
+                    patch["speed"] = args.speed
+                if args.pitch is not None:
+                    patch["pitch"] = args.pitch
+                if args.max_chars is not None:
+                    patch["maxChars"] = args.max_chars
+                if args.skip_code is not None:
+                    patch["skipCodeBlocks"] = (args.skip_code == "on")
+                if args.gemini_api_key is not None:
+                    patch["geminiApiKey"] = args.gemini_api_key
+                if args.gemini_model is not None:
+                    cur = tts_engine.load_config()
+                    models = [args.gemini_model.strip()]
+                    for m in cur.get("geminiModels", []):
+                        if m not in models:
+                            models.append(m)
+                    patch["geminiModels"] = models
+                if args.gemini_style is not None:
+                    patch["geminiStylePrompt"] = args.gemini_style
+                if args.google_lang is not None:
+                    patch["googleLang"] = args.google_lang
+                cfg = tts_engine.apply_config_patch(patch)
+        except (ValueError, TypeError) as e:
+            _print_json({"ok": False, "error": str(e)})
+            return 1
 
-        tts_engine.save_config(cfg)
         _print_json({
             "ok": True,
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
             "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
+            "edgeAvailable": tts_engine.has_edge_tts(),
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
-            "config": _safe_config(cfg),
+            "config": tts_engine.safe_config(cfg),
         })
         return 0
 
@@ -287,9 +264,9 @@ def main() -> int:
         cleaned = tts_engine.clean_markdown_for_speech(
             text,
             skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 1500)),
+            max_chars=int(cfg.get("maxChars", 0)),
         )
-        _mark_manual_action()
+        tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(
             cleaned,
             engine_override=args.engine,
@@ -331,9 +308,9 @@ def main() -> int:
         cleaned = tts_engine.clean_markdown_for_speech(
             text,
             skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-            max_chars=int(cfg.get("maxChars", 1500)),
+            max_chars=int(cfg.get("maxChars", 0)),
         )
-        _mark_manual_action()
+        tts_engine.mark_manual_action()
         tts_engine.spawn_detached_worker(
             cleaned,
             engine_override=args.engine,
@@ -376,7 +353,7 @@ def main() -> int:
             else tts_engine.clean_markdown_for_speech(
                 text,
                 skip_code_blocks=bool(cfg.get("skipCodeBlocks", True)),
-                max_chars=int(cfg.get("maxChars", 1500)),
+                max_chars=int(cfg.get("maxChars", 0)),
             )
         )
 
@@ -394,7 +371,7 @@ def main() -> int:
             _print_json(res)
             return 0 if res.get("ok") else 1
         else:
-            _mark_manual_action()
+            tts_engine.mark_manual_action()
             tts_engine.spawn_detached_worker(
                 cleaned,
                 engine_override=args.engine,

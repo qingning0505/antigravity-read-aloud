@@ -178,6 +178,8 @@ _KOKORO_INSTANCE: Any = None
 _KOKORO_DIR_LOADED: str = ""
 _ONECORE_VOICES_CACHE: Optional[list[dict[str, str]]] = None
 _SAPI_VOICES_CACHE: Optional[list[dict[str, str]]] = None
+_CONV_META_CACHE: dict[str, tuple[int, int, str, int]] = {}
+_CONV_REPLIES_CACHE: dict[str, tuple[int, int, str, list[dict[str, Any]]]] = {}
 
 
 def ensure_state_dir() -> None:
@@ -612,6 +614,7 @@ def spawn_detached_worker(
     step_index: int = -1,
     reply_key: str = "",
     raw: bool = False,
+    manual: bool = True,
 ) -> Optional[Path]:
     """Dispatch to warm daemon instantly if alive; otherwise spawn detached worker."""
     ensure_state_dir()
@@ -629,6 +632,7 @@ def spawn_detached_worker(
             "stepIndex": step_index,
             "replyKey": reply_key,
             "raw": raw,
+            "manual": manual,
         },
         timeout=2.0,
     )
@@ -703,43 +707,50 @@ def list_conversations(limit: int = 15) -> list[dict[str, Any]]:
     if not brain.exists():
         return []
 
-    entries: list[tuple[float, Path, Path]] = []
+    entries: list[tuple[float, int, int, Path, Path]] = []
     for child in brain.iterdir():
         if not child.is_dir():
             continue
         tf = _find_transcript_file(child)
         if tf:
             try:
-                entries.append((tf.stat().st_mtime, child, tf))
+                st = tf.stat()
+                entries.append((st.st_mtime, st.st_mtime_ns, st.st_size, child, tf))
             except Exception:
                 pass
 
     entries.sort(key=lambda x: x[0], reverse=True)
     result: list[dict[str, Any]] = []
 
-    for mtime, conv_dir, tf in entries[:limit]:
-        title = conv_dir.name[:8]
-        reply_count = 0
-        try:
-            with open(tf, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except Exception:
-                        continue
-                    rtype = rec.get("type")
-                    if rtype == "USER_INPUT" and title == conv_dir.name[:8]:
-                        c = rec.get("content")
-                        if isinstance(c, str) and c.strip():
-                            title = _extract_user_title(c)
-                    elif rec.get("source") == "MODEL" and rtype == "PLANNER_RESPONSE":
-                        c = rec.get("content")
-                        if isinstance(c, str) and c.strip():
-                            reply_count += 1
-        except Exception:
-            pass
+    for mtime, mtime_ns, size, conv_dir, tf in entries[:limit]:
+        cache_key = str(tf)
+        cached = _CONV_META_CACHE.get(cache_key)
+        if cached and cached[0] == mtime_ns and cached[1] == size:
+            title, reply_count = cached[2], cached[3]
+        else:
+            title = conv_dir.name[:8]
+            reply_count = 0
+            try:
+                with open(tf, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        if '"USER_INPUT"' not in line and '"PLANNER_RESPONSE"' not in line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except Exception:
+                            continue
+                        rtype = rec.get("type")
+                        if rtype == "USER_INPUT" and title == conv_dir.name[:8]:
+                            c = rec.get("content")
+                            if isinstance(c, str) and c.strip():
+                                title = _extract_user_title(c)
+                        elif rec.get("source") == "MODEL" and rtype == "PLANNER_RESPONSE":
+                            c = rec.get("content")
+                            if isinstance(c, str) and c.strip():
+                                reply_count += 1
+            except Exception:
+                pass
+            _CONV_META_CACHE[cache_key] = (mtime_ns, size, title, reply_count)
 
         result.append({
             "id": conv_dir.name,
@@ -764,14 +775,26 @@ def get_conversation_replies(conv_id: str = "", limit: int = 40) -> dict[str, An
     if not tf:
         return {"conversationId": conv_id, "title": conv_id[:8], "replies": []}
 
+    try:
+        st = tf.stat()
+        mtime_ns, size = st.st_mtime_ns, st.st_size
+    except Exception:
+        mtime_ns, size = 0, 0
+
+    cache_key = str(tf)
+    cached = _CONV_REPLIES_CACHE.get(cache_key)
+    if cached and cached[0] == mtime_ns and cached[1] == size:
+        title, all_replies = cached[2], cached[3]
+        return {"conversationId": conv_id, "title": title, "replies": all_replies[:limit]}
+
     title = conv_id[:8]
-    replies: list[dict[str, Any]] = []
+    raw_replies: list[tuple[int, int, str, str, str]] = []
     last_user_prompt = ""
 
     try:
         with open(tf, "r", encoding="utf-8", errors="ignore") as f:
             for line in f:
-                if not line.strip():
+                if '"USER_INPUT"' not in line and '"PLANNER_RESPONSE"' not in line:
                     continue
                 try:
                     rec = json.loads(line)
@@ -788,29 +811,36 @@ def get_conversation_replies(conv_id: str = "", limit: int = 40) -> dict[str, An
                 elif rec.get("source") == "MODEL" and rtype == "PLANNER_RESPONSE":
                     c = rec.get("content")
                     if isinstance(c, str) and c.strip():
-                        step_idx = int(rec.get("step_index", len(replies)))
-                        cleaned = clean_markdown_for_speech(c, skip_code_blocks=True, max_chars=0)
+                        turn = len(raw_replies) + 1
+                        step_idx = int(rec.get("step_index", turn - 1))
                         created = str(rec.get("created_at") or "")
-                        time_label = ""
-                        if created:
-                            try:
-                                dt = datetime.datetime.fromisoformat(created.replace("Z", "+00:00")).astimezone()
-                                time_label = dt.strftime("%H:%M:%S")
-                            except Exception:
-                                time_label = created[11:19]
-                        replies.append({
-                            "turn": len(replies) + 1,
-                            "stepIndex": step_idx,
-                            "time": time_label,
-                            "prompt": last_user_prompt,
-                            "charCount": len(cleaned),
-                            "preview": (cleaned[:160] + "…") if len(cleaned) > 160 else cleaned,
-                            "rawContent": c,
-                        })
+                        raw_replies.append((turn, step_idx, created, last_user_prompt, c))
     except Exception as e:
         log(f"get_conversation_replies error: {e}")
 
-    replies.reverse()
+    raw_replies.reverse()
+    replies: list[dict[str, Any]] = []
+    for turn, step_idx, created, prompt_txt, c in raw_replies[: max(limit, 40)]:
+        cleaned = clean_markdown_for_speech(c, skip_code_blocks=True, max_chars=0)
+        time_label = ""
+        if created:
+            try:
+                dt = datetime.datetime.fromisoformat(created.replace("Z", "+00:00")).astimezone()
+                time_label = dt.strftime("%H:%M:%S")
+            except Exception:
+                time_label = created[11:19]
+        replies.append({
+            "turn": turn,
+            "stepIndex": step_idx,
+            "time": time_label,
+            "prompt": prompt_txt,
+            "charCount": len(cleaned),
+            "preview": (cleaned[:160] + "…") if len(cleaned) > 160 else cleaned,
+            "rawContent": c,
+        })
+
+    if limit <= 40:
+        _CONV_REPLIES_CACHE[cache_key] = (mtime_ns, size, title, replies)
     return {"conversationId": conv_id, "title": title, "replies": replies[:limit]}
 
 

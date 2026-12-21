@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Warm Persistent Local TTS Daemon for Antigravity Read Aloud Studio.
-Keeps Python, Kokoro INT8 ONNX model, voice lists, and TTS modules warm in memory
-so playback starts instantaneously with ZERO Python cold-start latency.
+Keeps Python, voice caches, OneCore worker, and optional Kokoro model warm in memory
+so playback starts instantaneously with zero Python cold-start latency.
 
 Binds ONLY to 127.0.0.1 on an ephemeral port with a per-session random X-RA-Token.
 Writes connection info to .state/daemon.json for hooks, CLI, MCP server, and Sidecar.
@@ -10,6 +10,7 @@ Writes connection info to .state/daemon.json for hooks, CLI, MCP server, and Sid
 
 from __future__ import annotations
 
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -18,6 +19,7 @@ import signal
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -31,25 +33,32 @@ class PlaybackController:
         self._gen = 0
         self._thread: threading.Thread | None = None
 
-    def stop(self) -> bool:
+    def stop(self, manual: bool = True) -> bool:
         with self._lock:
             was_alive = bool(self._thread and self._thread.is_alive())
             self._gen += 1
-            tts_engine.TOKEN_FILE.write_text("STOP", encoding="utf-8")
+            tts_engine.ensure_state_dir()
+            tts_engine._atomic_write_text(tts_engine.TOKEN_FILE, "STOP")
             tts_engine.write_status({"playing": False, "stoppedAt": time.time()})
-            return was_alive
+        if manual:
+            tts_engine.mark_manual_action()
+        return was_alive
 
     def speak(self, params: dict[str, Any]) -> dict[str, Any]:
         text = str(params.get("text") or "").strip()
         if not text:
             return {"ok": False, "error": "Empty text"}
 
+        manual = bool(params.get("manual", True))
+        if manual:
+            tts_engine.mark_manual_action()
+
         with self._lock:
             self._gen += 1
             my_gen = self._gen
             token = f"daemon-{my_gen}-{secrets.token_hex(4)}"
             tts_engine.ensure_state_dir()
-            tts_engine.TOKEN_FILE.write_text(token, encoding="utf-8")
+            tts_engine._atomic_write_text(tts_engine.TOKEN_FILE, token)
 
             def stop_check() -> bool:
                 return self._gen != my_gen
@@ -85,13 +94,6 @@ class PlaybackController:
         }
 
 
-def _safe_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
-    s = dict(cfg)
-    if s.get("geminiApiKey"):
-        s["geminiApiKey"] = "***SET***"
-    return s
-
-
 def run_daemon(prewarm: bool = True) -> int:
     tts_engine.ensure_state_dir()
     token = secrets.token_hex(24)
@@ -102,7 +104,8 @@ def run_daemon(prewarm: bool = True) -> int:
             return  # Keep stderr clean
 
         def _auth(self) -> bool:
-            return self.headers.get("X-RA-Token", "") == token
+            got = self.headers.get("X-RA-Token", "")
+            return bool(got) and hmac.compare_digest(got, token)
 
         def _send_json(self, code: int, data: dict[str, Any]) -> None:
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -123,30 +126,54 @@ def run_daemon(prewarm: bool = True) -> int:
             if not self._auth():
                 self._send_json(403, {"ok": False, "error": "forbidden"})
                 return
-            if self.path == "/health":
+            parsed = urllib.parse.urlsplit(self.path)
+            route = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if route == "/health":
                 self._send_json(200, {"ok": True, "pid": os.getpid()})
                 return
-            if self.path.startswith("/state"):
+            if route == "/state":
                 cfg = tts_engine.load_config()
-                include_voices = "voices=1" in self.path
+                include_voices = "1" in qs.get("voices", [])
+                include_replies = "1" in qs.get("replies", [])
+                conv_id = (qs.get("convId") or [""])[0]
                 out: dict[str, Any] = {
                     "ok": True,
                     "effectiveEngine": tts_engine.get_effective_engine(cfg),
+                    "daemonAlive": True,
                     "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
                     "edgeAvailable": tts_engine.has_edge_tts(),
                     "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
                     "playback": tts_engine.get_playback_status(),
-                    "config": _safe_cfg(cfg),
+                    "config": tts_engine.safe_config(cfg),
                 }
                 if include_voices:
                     out["voices"] = {
-                        "kokoro": tts_engine.KOKORO_VOICES,
-                        "onecore": tts_engine.list_onecore_voices(),
                         "edge": tts_engine.EDGE_VOICES,
+                        "onecore": tts_engine.list_onecore_voices(),
+                        "kokoro": tts_engine.KOKORO_VOICES,
                         "gemini": tts_engine.GEMINI_PREBUILT_VOICES,
                         "google": tts_engine.GOOGLE_LANGS,
                         "sapi": tts_engine.list_sapi_voices(),
                     }
+                if include_replies:
+                    convs = tts_engine.list_conversations(limit=15)
+                    target_conv = conv_id or (convs[0]["id"] if convs else "")
+                    replies_data = tts_engine.get_conversation_replies(target_conv, limit=30)
+                    out["conversations"] = convs
+                    out["activeConversationId"] = replies_data.get("conversationId", "")
+                    out["replies"] = [
+                        {
+                            "turn": r["turn"],
+                            "stepIndex": r["stepIndex"],
+                            "time": r["time"],
+                            "prompt": r["prompt"],
+                            "charCount": r["charCount"],
+                            "preview": r["preview"],
+                        }
+                        for r in replies_data.get("replies", [])
+                    ]
                 self._send_json(200, out)
                 return
             self._send_json(404, {"ok": False, "error": "not_found"})
@@ -165,7 +192,7 @@ def run_daemon(prewarm: bool = True) -> int:
                 self._send_json(200, ctrl.speak(body))
                 return
             if self.path == "/stop":
-                stopped = ctrl.stop()
+                stopped = ctrl.stop(manual=bool(body.get("manual", True)))
                 self._send_json(200, {"ok": True, "stopped": stopped})
                 return
             if self.path == "/clipboard":
@@ -174,6 +201,7 @@ def run_daemon(prewarm: bool = True) -> int:
                     self._send_json(200, {"ok": False, "error": "剪贴板为空"})
                     return
                 body["text"] = txt
+                body["manual"] = True
                 self._send_json(200, ctrl.speak(body))
                 return
             if self.path == "/latest":
@@ -187,43 +215,53 @@ def run_daemon(prewarm: bool = True) -> int:
                 body["text"] = r["rawContent"]
                 body["convId"] = data.get("conversationId", "")
                 body["stepIndex"] = r["stepIndex"]
+                body["manual"] = True
+                self._send_json(200, ctrl.speak(body))
+                return
+            if self.path == "/reply":
+                conv_id = str(body.get("convId") or "")
+                step_index = int(body.get("stepIndex") if body.get("stepIndex") is not None else -1)
+                if not conv_id or step_index < 0:
+                    data = tts_engine.get_conversation_replies(conv_id, limit=5)
+                    conv_id = data.get("conversationId", "")
+                    reps = data.get("replies") or []
+                    if not reps:
+                        self._send_json(200, {"ok": False, "error": "当前对话还没有可朗读的回复"})
+                        return
+                    if step_index < 0:
+                        step_index = reps[0]["stepIndex"]
+                    text = next((r["rawContent"] for r in reps if r["stepIndex"] == step_index), "")
+                    if not text:
+                        text = tts_engine.get_reply_text(conv_id, step_index)
+                else:
+                    text = tts_engine.get_reply_text(conv_id, step_index)
+                if not text.strip():
+                    self._send_json(200, {"ok": False, "error": "未找到对应的回复内容"})
+                    return
+                body["text"] = text
+                body["convId"] = conv_id
+                body["stepIndex"] = step_index
+                body["manual"] = True
                 self._send_json(200, ctrl.speak(body))
                 return
             if self.path == "/config":
-                cfg = tts_engine.load_config()
                 patch = body.get("patch") if isinstance(body.get("patch"), dict) else body
-                allowed = {
-                    "autoRead", "stopOnNewTurn", "engine", "fallbackOnError",
-                    "kokoroModelDir", "kokoroVoice", "onecoreVoice",
-                    "edgeVoice", "geminiApiKey", "geminiModels", "geminiVoice",
-                    "geminiStylePrompt", "googleLang", "sapiVoice", "speed",
-                    "pitch", "skipCodeBlocks", "maxChars", "minChars",
-                }
-                for k, v in patch.items():
-                    if k not in allowed:
-                        continue
-                    if k == "geminiApiKey" and v == "***SET***":
-                        continue
-                    if k == "speed":
-                        cfg[k] = max(0.5, min(2.0, float(v)))
-                    elif k == "pitch":
-                        cfg[k] = max(-50, min(50, int(round(float(v)))))
-                    elif k == "maxChars":
-                        cfg[k] = max(100, min(20000, int(v)))
-                    else:
-                        cfg[k] = v
-                tts_engine.save_config(cfg)
+                try:
+                    cfg = tts_engine.apply_config_patch(patch)
+                except (ValueError, TypeError) as e:
+                    self._send_json(400, {"ok": False, "error": str(e)})
+                    return
                 self._send_json(200, {
                     "ok": True,
                     "effectiveEngine": tts_engine.get_effective_engine(cfg),
                     "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
                     "edgeAvailable": tts_engine.has_edge_tts(),
                     "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
-                    "config": _safe_cfg(cfg),
+                    "config": tts_engine.safe_config(cfg),
                 })
                 return
             if self.path == "/shutdown":
-                ctrl.stop()
+                ctrl.stop(manual=False)
                 self._send_json(200, {"ok": True})
                 threading.Thread(target=server.shutdown, daemon=True).start()
                 return
@@ -232,28 +270,30 @@ def run_daemon(prewarm: bool = True) -> int:
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
-    tts_engine.DAEMON_INFO_FILE.write_text(
+    tts_engine._atomic_write_text(
+        tts_engine.DAEMON_INFO_FILE,
         json.dumps({"pid": os.getpid(), "port": port, "token": token, "startedAt": time.time()}),
-        encoding="utf-8",
     )
     tts_engine.log(f"Warm TTS daemon listening on 127.0.0.1:{port} (pid={os.getpid()})")
 
-    # Background prewarm of voice caches & Kokoro model (if active/available) so first click is instant!
+    # Background prewarm of voice caches (and Kokoro only if actively selected)
     if prewarm:
         def _warm() -> None:
             try:
                 tts_engine.list_onecore_voices()
                 tts_engine.list_sapi_voices()
                 cfg = tts_engine.load_config()
-                model_dir = tts_engine.resolve_kokoro_dir(cfg)
-                if model_dir and tts_engine.has_sherpa_onnx() and tts_engine.get_effective_engine(cfg) == "kokoro":
-                    tts_engine.get_kokoro_engine(model_dir)
+                if tts_engine.get_effective_engine(cfg) == "kokoro":
+                    model_dir = tts_engine.resolve_kokoro_dir(cfg)
+                    if model_dir and tts_engine.has_sherpa_onnx():
+                        tts_engine.get_kokoro_engine(model_dir)
             except Exception as e:
                 tts_engine.log(f"daemon prewarm note: {e}")
         threading.Thread(target=_warm, daemon=True).start()
 
     def _cleanup(*_args: Any) -> None:
-        ctrl.stop()
+        ctrl.stop(manual=False)
+        tts_engine._shutdown_onecore_worker()
         try:
             if tts_engine.DAEMON_INFO_FILE.exists():
                 cur = json.loads(tts_engine.DAEMON_INFO_FILE.read_text(encoding="utf-8"))

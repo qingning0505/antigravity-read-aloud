@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Read Aloud", version: "2.2.0" }, {});
+const app = new App({ name: "Read Aloud", version: "2.3.0" }, {});
 
 const I18N = {
   "zh-CN": {

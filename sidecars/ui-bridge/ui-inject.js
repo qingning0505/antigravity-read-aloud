@@ -1305,7 +1305,7 @@
   }).catch(() => {});
 
   globalThis.__raUiInject = {
-    version: "2.2.0",
+    version: "2.3.0",
     onReply,
     onStatus,
     rescan: scheduleScan,

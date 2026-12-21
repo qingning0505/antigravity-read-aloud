@@ -2,7 +2,7 @@
   "name": "read-aloud",
   "displayName": "Read Aloud Studio",
   "description": "Antigravity-native multi-engine Read Aloud plugin with circular reply buttons, unified composer pill, theme-aware MCP Side Pane, floating desktop window, and zh-CN/en i18n. Supports Edge Neural, persistent Windows OneCore, Kokoro local TTS, Gemini Studio, Google, and SAPI.",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/qingning0505/antigravity-read-aloud",
   "repository": "https://github.com/qingning0505/antigravity-read-aloud",

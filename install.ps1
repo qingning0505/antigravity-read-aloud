@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Install Antigravity Read Aloud Studio v2.2 plugin on Windows.
+  Install Antigravity Read Aloud Studio v2.3 plugin on Windows.
 .PARAMETER DownloadKokoro
   Also download the free offline Kokoro-82M FP32 bilingual (zh/en) neural TTS model (~330 MB, clean audio without INT8 static) into the plugin directory.
 #>
@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 $srcRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $destRoot = Join-Path $env:USERPROFILE ".gemini\config\plugins\read-aloud"
 
-Write-Host "Installing Antigravity Read Aloud Studio v2.2 to: $destRoot" -ForegroundColor Cyan
+Write-Host "Installing Antigravity Read Aloud Studio v2.3 to: $destRoot" -ForegroundColor Cyan
 
 New-Item -ItemType Directory -Force -Path $destRoot | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $destRoot "assets") | Out-Null

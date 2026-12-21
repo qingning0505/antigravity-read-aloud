@@ -104,7 +104,7 @@ function runSpeakPy(args, stdinText = null, timeoutMs = 15000) {
 }
 
 const server = new Server(
-  { name: "read-aloud-studio", version: "2.2.0" },
+  { name: "read-aloud-studio", version: "2.3.0" },
   { capabilities: { tools: {}, resources: {} } },
 );
 

@@ -2,6 +2,18 @@
 
 All notable changes to Antigravity Read Aloud Studio are documented in this file.
 
+## [2.3.0] - 2026-12-22
+
+### Added
+- **Granular speech skip filters**: Split the monolithic code-skip option into five independent toggles (`skipCodeBlocks`, `skipInlineTech`, `skipUrlsAndPaths`, `skipParentheticals`, and `skipTables`) across `tts_config.json`, CLI (`speak.py config`), in-page popover filter chips, MCP Side Pane switches, and Tkinter GUI.
+- **Dynamic reply button sizing**: Per-reply **Read Aloud** buttons now default to `24px` (`14px` icon) and match the exact pixel dimensions and icon size of the adjacent **Copy** button.
+
+### Fixed
+- **Hidden assistant prefix**: Stripped `.sr-only` / visually hidden accessibility elements during DOM extraction and leading `助手回复` / `Assistant response` headings in `clean_markdown_for_speech()` so playback never starts by announcing the role label.
+
+### Changed
+- **Documentation**: Restructured `README.md` and `README.zh-CN.md` with an FAQ-style "What this is and why it exists" opening, GitHub Alerts, collapsible `<details>` sections, and a Mermaid architecture diagram.
+
 ## [2.2.0] - 2026-12-22
 
 ### Changed

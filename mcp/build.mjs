@@ -18,7 +18,6 @@ const bundled = await esbuild.build({
 
 const jsCode = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 
-// Official Google Material Symbols inline SVG helper (viewBox="0 -960 960 960")
 const MS = {
   graphic_eq: "M280-240v-480h80v480h-80Zm160 160v-800h80v800h-80ZM120-400v-160h80v160h-80Zm480 160v-480h80v480h-80Zm160-160v-160h80v160h-80Z",
   play_arrow: "M320-200v-560l440 280-440 280Zm80-280Zm0 134 210-134-210-134v268Z",
@@ -32,237 +31,302 @@ const MS = {
   volume_up: "M560-131v-82q90-26 145-100t55-168q0-94-55-168T560-749v-82q124 28 202 125.5T840-481q0 127-78 224.5T560-131ZM120-360v-240h160l200-200v640L280-360H120Zm440 40v-322q47 22 73.5 66t26.5 96q0 51-26.5 94.5T560-320ZM400-606l-86 86H200v80h114l86 86v-252Z",
 };
 
-const icon = (name, size = 15) =>
+const icon = (name, size = 16) =>
   `<svg class="ms-ico" viewBox="0 -960 960 960" width="${size}" height="${size}" fill="currentColor" aria-hidden="true"><path d="${MS[name]}"/></svg>`;
 
 const html = `<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Read Aloud Studio</title>
+<title>Read Aloud</title>
 <style>
   :root {
-    --bg: var(--color-background-primary, #14161a);
-    --bg2: var(--color-background-secondary, #1c1f26);
-    --bg3: var(--color-background-tertiary, #252933);
-    --fg: var(--color-text-primary, #eceff4);
-    --fg2: var(--color-text-secondary, #9aa4b2);
-    --border: var(--color-border-primary, rgba(148, 163, 184, 0.22));
-    --accent: #4c8bf5;
-    --accent-soft: rgba(76, 139, 245, 0.16);
-    --danger: #ef4444;
-    --danger-soft: rgba(239, 68, 68, 0.16);
-    --ok: #22c55e;
-    --ok-soft: rgba(34, 197, 94, 0.16);
-    --radius: 10px;
+    --bg: var(--color-background-primary, #ffffff);
+    --surface: var(--color-background-secondary, #f8f9fa);
+    --surface2: var(--color-background-tertiary, #f1f3f4);
+    --fg: var(--color-text-primary, #1f1f1f);
+    --fg2: var(--color-text-secondary, #5f6368);
+    --border: var(--color-border-primary, rgba(0, 0, 0, 0.1));
+    --accent: var(--color-ring-primary, #1a73e8);
+    --accent-fg: var(--color-text-inverse, #ffffff);
+    --danger: var(--color-text-danger, #d93025);
+    --ok: var(--color-text-success, #188038);
+    --warn: var(--color-text-warning, #b06000);
+    --radius: 12px;
+  }
+  [data-theme="dark"] {
+    --bg: var(--color-background-primary, #131314);
+    --surface: var(--color-background-secondary, #1e1f20);
+    --surface2: var(--color-background-tertiary, #282a2c);
+    --fg: var(--color-text-primary, #e3e3e3);
+    --fg2: var(--color-text-secondary, #9aa0a6);
+    --border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+    --accent: var(--color-ring-primary, #8ab4f8);
+    --accent-fg: var(--color-text-inverse, #131314);
+    --danger: var(--color-text-danger, #f28b82);
+    --ok: var(--color-text-success, #81c995);
+    --warn: var(--color-text-warning, #fdd663);
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0;
     background: var(--bg);
     color: var(--fg);
-    font-family: var(--font-sans, "Segoe UI", system-ui, -apple-system, sans-serif);
+    font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
     font-size: 13px;
     line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
   }
-  .ms-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; }
-  .shell { display: flex; flex-direction: column; min-height: 100vh; padding: 12px; gap: 10px; }
-  .header {
-    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  .ms-ico { display: block; flex-shrink: 0; pointer-events: none; }
+  .shell { display: flex; flex-direction: column; min-height: 100vh; padding: 14px; gap: 12px; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
   }
-  .header-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; }
-  .brand .ms-ico { color: var(--accent); }
-  .status-badge {
-    display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
-    padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
-    background: var(--bg3); color: var(--fg2);
+  .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; min-width: 0; }
+  .brand .ms-ico { color: var(--fg2); }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px;
+    padding: 3px 9px; border-radius: 9999px; background: var(--surface); color: var(--fg2);
   }
-  .status-badge.playing { background: var(--ok-soft); border-color: rgba(34, 197, 94, 0.4); color: var(--ok); font-weight: 600; }
-  .idle-dot, .pulse-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-  .idle-dot { background: var(--fg2); opacity: 0.6; }
-  .pulse-dot { background: var(--ok); animation: pulse 1.2s infinite; }
-  @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.45); opacity: 0.45; } }
-  .quick-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+  .status-pill.playing { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 500; }
+  .dot { width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
+  .status-pill.playing .dot { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+  .icon-row { display: inline-flex; align-items: center; gap: 2px; }
+  .icon-btn {
+    appearance: none; border: none; background: transparent; color: var(--fg2);
+    width: 30px; height: 30px; padding: 0; border-radius: 9999px;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: background-color 0.14s, color 0.14s; flex-shrink: 0;
+  }
+  .icon-btn:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+  .icon-btn.danger-on { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
   .btn {
-    appearance: none; border: 1px solid var(--border); background: var(--bg3); color: var(--fg);
-    border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 500; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 5px; transition: background 0.14s, border-color 0.14s;
+    appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+    border-radius: 9999px; padding: 6px 12px; font-size: 12px; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; transition: background-color 0.14s, border-color 0.14s;
   }
-  .btn:hover { border-color: var(--accent); background: var(--accent-soft); }
-  .btn-sm { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
-  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
-  .btn-danger, .danger-active { background: var(--danger-soft); border-color: rgba(239, 68, 68, 0.5); color: var(--danger); }
-  .btn-danger:hover, .danger-active:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
-  .chip-btn {
-    border-radius: 999px; padding: 3px 9px; font-size: 11px;
-    border: 1px solid var(--border); cursor: pointer; background: var(--bg3); color: var(--fg2);
+  .btn:hover { background: var(--surface2); }
+  .btn-sm { padding: 4px 10px; font-size: 11.5px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .btn-primary:hover { filter: brightness(1.06); background: var(--accent); }
+  .btn-danger { background: color-mix(in srgb, var(--danger) 14%, transparent); border-color: transparent; color: var(--danger); }
+  .btn-danger:hover { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+  .tabs {
+    display: flex; gap: 2px; background: var(--surface); border-radius: 9999px; padding: 3px;
   }
-  .chip-on { background: var(--accent-soft); border-color: rgba(76, 139, 245, 0.45); color: var(--accent); font-weight: 600; }
-  .tabs { display: flex; gap: 4px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; }
   .tab-btn {
     flex: 1; border: none; background: transparent; color: var(--fg2);
-    padding: 6px 8px; border-radius: 7px; font-size: 12px; font-weight: 500;
+    padding: 6px 10px; border-radius: 9999px; font-size: 12px; font-weight: 500;
     cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: background-color 0.14s, color 0.14s;
   }
-  .tab-btn.active { background: var(--bg3); color: var(--fg); font-weight: 600; }
-  .tab-panel { display: none; flex-direction: column; gap: 10px; }
+  .tab-btn.active { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+  .tab-panel { display: none; flex-direction: column; gap: 12px; }
   .tab-panel.active { display: flex; }
   .toolbar { display: flex; gap: 6px; align-items: center; }
   select, input[type="text"], input[type="password"], input[type="number"], textarea {
-    width: 100%; background: var(--bg2); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 9px; font-size: 12px; font-family: inherit; outline: none;
+    width: 100%; background: var(--surface); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 10px; padding: 7px 10px; font-size: 12.5px; font-family: inherit; outline: none;
   }
   select:focus, input:focus, textarea:focus { border-color: var(--accent); }
   .replies-list { display: flex; flex-direction: column; gap: 8px; }
   .reply-card {
-    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 10px 11px; display: flex; flex-direction: column; gap: 5px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 5px;
+    transition: border-color 0.14s;
   }
-  .reply-card.is-playing { border-color: var(--ok); box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.25); }
+  .reply-card.is-playing { border-color: var(--accent); }
   .reply-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .reply-meta { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--fg2); }
-  .turn-pill { background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 5px; font-weight: 600; }
-  .reply-prompt { font-size: 11px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .reply-meta { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg2); font-variant-numeric: tabular-nums; }
+  .turn-pill { font-weight: 600; color: var(--fg); }
+  .reply-prompt { font-size: 11.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .reply-preview { font-size: 12.5px; color: var(--fg); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .empty-box { text-align: center; padding: 28px 16px; color: var(--fg2); background: var(--bg2); border: 1px dashed var(--border); border-radius: var(--radius); }
-  .card { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 11px 12px; display: flex; flex-direction: column; gap: 9px; }
-  .section-title { font-size: 12px; font-weight: 600; color: var(--fg); display: flex; align-items: center; justify-content: space-between; }
-  .engine-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 6px; }
-  .engine-card {
-    text-align: left; background: var(--bg3); border: 1px solid var(--border);
-    border-radius: 8px; padding: 8px 9px; cursor: pointer; color: var(--fg);
-    display: flex; flex-direction: column; gap: 3px;
+  .empty-box { text-align: center; padding: 32px 16px; color: var(--fg2); font-size: 12.5px; }
+  .section {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; display: flex; flex-direction: column; gap: 11px;
   }
-  .engine-card.active { border-color: var(--accent); background: var(--accent-soft); }
-  .engine-title { font-weight: 600; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-  .engine-desc { font-size: 10.5px; color: var(--fg2); }
-  .mini-warn { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: rgba(245, 158, 11, 0.2); color: #f59e0b; }
-  .slider-group { display: flex; flex-direction: column; gap: 5px; }
-  .slider-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
-  .slider-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
-  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-  .presets { display: flex; gap: 5px; flex-wrap: wrap; }
-  .preset-btn { border: 1px solid var(--border); background: var(--bg3); color: var(--fg2); border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer; }
-  .preset-btn:hover { color: var(--fg); border-color: var(--accent); }
-  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
-  .toggle-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
-  .key-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; }
-  .key-badge.ok { background: var(--ok-soft); color: var(--ok); }
-  .key-badge.missing { background: var(--bg3); color: var(--fg2); }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--fg); }
+  .chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    appearance: none; border: 1px solid var(--border); background: transparent; color: var(--fg2);
+    border-radius: 9999px; padding: 4px 11px; font-size: 12px; font-weight: 500; cursor: pointer;
+    transition: background-color 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .chip:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent); }
+  .chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .sub-note { font-size: 11.5px; color: var(--fg2); }
+  .sub-warn { font-size: 11.5px; color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); padding: 6px 9px; border-radius: 8px; }
   .row-inline { display: flex; gap: 6px; align-items: center; }
+  .field-label { font-size: 11.5px; color: var(--fg2); display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .val-btn {
+    appearance: none; border: none; background: transparent; color: var(--fg);
+    font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums;
+    padding: 1px 6px; border-radius: 6px; cursor: pointer;
+  }
+  .val-btn:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 9999px;
+    background: color-mix(in srgb, var(--fg) 16%, transparent); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 14px; height: 14px; border-radius: 9999px;
+    background: var(--accent); cursor: pointer; border: none;
+  }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; cursor: pointer; }
+  .switch { position: relative; width: 34px; height: 19px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .switch-track {
+    position: absolute; inset: 0; border-radius: 9999px;
+    background: color-mix(in srgb, var(--fg) 22%, transparent); transition: background-color 0.16s;
+  }
+  .switch-track::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px;
+    border-radius: 9999px; background: var(--bg); transition: transform 0.16s;
+  }
+  .switch input:checked + .switch-track { background: var(--accent); }
+  .switch input:checked + .switch-track::after { transform: translateX(15px); }
+  .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9999px; background: var(--surface2); }
+  .seg-btn {
+    appearance: none; border: none; background: transparent; color: var(--fg2);
+    border-radius: 9999px; padding: 3px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  .seg-btn.active { background: var(--bg); color: var(--fg); font-weight: 500; }
+  .key-badge { font-size: 11px; padding: 2px 8px; border-radius: 9999px; background: var(--surface2); color: var(--fg2); }
+  .key-badge.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+  .tooltip {
+    position: fixed; z-index: 2000; pointer-events: none; padding: 4px 8px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 500; white-space: nowrap;
+    background: var(--fg); color: var(--bg); box-shadow: 0 4px 12px rgba(0,0,0,0.22);
+    opacity: 0; transform: translateY(2px); transition: opacity 0.12s, transform 0.12s;
+  }
+  .tooltip.show { opacity: 1; transform: translateY(0); }
   .toast {
-    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%) translateY(20px);
-    background: var(--bg3); border: 1px solid var(--accent); color: var(--fg);
-    padding: 6px 14px; border-radius: 999px; font-size: 12px; opacity: 0; pointer-events: none;
-    transition: opacity 0.2s, transform 0.2s; z-index: 999; box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%) translateY(14px);
+    background: var(--fg); color: var(--bg); padding: 6px 14px; border-radius: 9999px;
+    font-size: 12px; font-weight: 500; opacity: 0; pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s; z-index: 1500;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  .toast.error { border-color: var(--danger); color: var(--danger); }
+  .toast.error { background: var(--danger); color: #ffffff; }
 </style>
 </head>
 <body>
 <div class="shell">
-  <div class="header">
-    <div class="header-row">
-      <div class="brand">${icon("graphic_eq", 18)}<span>Read Aloud Studio</span></div>
-      <div class="row-inline">
-        <button id="auto-indicator" class="chip-btn chip-on">自动朗读: 开</button>
-        <div id="status-badge" class="status-badge idle"><span class="idle-dot"></span><span>就绪</span></div>
-      </div>
+  <div class="topbar">
+    <div class="brand">
+      ${icon("graphic_eq", 18)}
+      <span data-i18n="title">Read Aloud</span>
+      <span id="status-badge" class="status-pill"><span class="dot"></span><span></span></span>
     </div>
-    <div class="quick-bar">
-      <button id="btn-play-latest" class="btn btn-primary">${icon("play_arrow")}<span>读最新回复</span></button>
-      <button id="btn-play-clip" class="btn">${icon("content_paste")}<span>读剪贴板</span></button>
-      <button id="btn-stop-top" class="btn">${icon("stop_circle")}<span>停止</span></button>
-      <button id="btn-desktop-gui" class="btn">${icon("open_in_new")}<span>悬浮窗</span></button>
+    <div class="icon-row">
+      <button id="btn-play-latest" class="icon-btn" data-i18n-tip="playLatest">${icon("play_arrow")}</button>
+      <button id="btn-play-clip" class="icon-btn" data-i18n-tip="playClipboard">${icon("content_paste")}</button>
+      <button id="btn-stop-top" class="icon-btn" data-i18n-tip="stop">${icon("stop_circle")}</button>
+      <button id="btn-desktop-gui" class="icon-btn" data-i18n-tip="floatingWindow">${icon("open_in_new")}</button>
     </div>
   </div>
 
   <div class="tabs">
-    <button class="tab-btn active" data-tab="replies">${icon("chat", 14)}<span>本对话回复</span></button>
-    <button class="tab-btn" data-tab="settings">${icon("tune", 14)}<span>引擎与音色</span></button>
-    <button class="tab-btn" data-tab="custom">${icon("edit_note", 14)}<span>自由朗读</span></button>
+    <button class="tab-btn active" data-tab="replies">${icon("chat", 14)}<span data-i18n="tabReplies">Replies</span></button>
+    <button class="tab-btn" data-tab="settings">${icon("tune", 14)}<span data-i18n="tabSettings">Settings</span></button>
+    <button class="tab-btn" data-tab="custom">${icon("edit_note", 14)}<span data-i18n="tabSpeak">Speak</span></button>
   </div>
 
   <div id="tab-replies" class="tab-panel active">
     <div class="toolbar">
-      <select id="conv-select" aria-label="选择对话"></select>
-      <button id="btn-refresh-replies" class="btn" title="刷新">${icon("refresh")}</button>
+      <select id="conv-select"></select>
+      <button id="btn-refresh-replies" class="icon-btn" data-i18n-tip="refresh">${icon("refresh")}</button>
     </div>
     <div id="replies-list" class="replies-list"></div>
   </div>
 
   <div id="tab-settings" class="tab-panel">
-    <div class="card">
-      <div class="section-title">
-        <span>语音引擎（默认 Edge 神经 · 免费最自然）</span>
-        <button id="btn-preview-voice" class="btn btn-sm btn-primary">${icon("volume_up", 14)}<span>试听效果</span></button>
+    <div class="section">
+      <div class="section-head">
+        <span data-i18n="engine">Engine</span>
+        <span id="engine-active-note" class="sub-note"></span>
       </div>
-      <div id="engine-grid" class="engine-grid"></div>
+      <div id="engine-grid" class="chip-grid"></div>
+      <div id="engine-warn" class="sub-warn" style="display:none;"></div>
       <div>
-        <div id="voice-label" style="font-size:11.5px;color:var(--fg2);margin-bottom:4px;">选择音色</div>
-        <select id="voice-select"></select>
+        <div id="voice-label" class="field-label"></div>
+        <div class="row-inline">
+          <select id="voice-select" style="flex:1;"></select>
+          <button id="btn-preview-voice" class="icon-btn" data-i18n-tip="preview">${icon("volume_up")}</button>
+        </div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="section-title">语速与音高调节</div>
-      <div class="slider-group">
-        <div class="slider-head"><span>语速 (Speed)</span><span id="speed-val" class="slider-val">1.05x</span></div>
+    <div class="section">
+      <div>
+        <div class="field-label">
+          <span data-i18n="speed">Speed</span>
+          <button id="speed-val" type="button" class="val-btn" data-i18n-tip="reset">1.05x</button>
+        </div>
         <input id="speed-slider" type="range" min="0.5" max="2.0" step="0.05" value="1.05" />
-        <div class="presets">
-          <button class="preset-btn" data-speed-preset="0.85">0.85x 慢速</button>
-          <button class="preset-btn" data-speed-preset="1.0">1.0x 标准</button>
-          <button class="preset-btn" data-speed-preset="1.2">1.2x 轻快</button>
-          <button class="preset-btn" data-speed-preset="1.5">1.5x 倍速</button>
-        </div>
       </div>
-      <div class="slider-group" style="margin-top:4px;">
-        <div class="slider-head"><span>音高 (Pitch · Edge / OneCore / SAPI)</span><span id="pitch-val" class="slider-val">+0 Hz</span></div>
+      <div id="pitch-group">
+        <div class="field-label">
+          <span data-i18n="pitch">Pitch</span>
+          <button id="pitch-val" type="button" class="val-btn" data-i18n-tip="reset">+0 Hz</button>
+        </div>
         <input id="pitch-slider" type="range" min="-50" max="50" step="1" value="0" />
-        <div class="presets">
-          <button class="preset-btn" data-pitch-preset="-15">-15Hz 低沉</button>
-          <button class="preset-btn" data-pitch-preset="0">0Hz 标准</button>
-          <button class="preset-btn" data-pitch-preset="12">+12Hz 清亮</button>
-        </div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="section-title">朗读行为</div>
-      <label class="toggle-row"><span>每轮回复结束后自动朗读</span><input id="chk-auto-read" type="checkbox" checked /></label>
-      <label class="toggle-row"><span>发送新消息时自动打断上一段朗读</span><input id="chk-stop-turn" type="checkbox" checked /></label>
-      <label class="toggle-row"><span>自动跳过大段代码块</span><input id="chk-skip-code" type="checkbox" checked /></label>
-      <div class="toggle-row"><span>单次最大朗读字数（0 = 不限制）</span><input id="inp-max-chars" type="number" min="0" max="50000" step="100" style="width:96px;" value="0" /></div>
+    <div class="section">
+      <label class="switch-row">
+        <span data-i18n="autoRead">Auto-read replies</span>
+        <span class="switch"><input id="chk-auto-read" type="checkbox" checked /><span class="switch-track"></span></span>
+      </label>
+      <label class="switch-row">
+        <span data-i18n="stopOnNewTurn">Interrupt on send</span>
+        <span class="switch"><input id="chk-stop-turn" type="checkbox" checked /><span class="switch-track"></span></span>
+      </label>
+      <label class="switch-row">
+        <span data-i18n="skipCodeBlocks">Skip code blocks</span>
+        <span class="switch"><input id="chk-skip-code" type="checkbox" checked /><span class="switch-track"></span></span>
+      </label>
+      <div class="switch-row" style="cursor:default;">
+        <span data-i18n="maxChars">Max characters (0 = unlimited)</span>
+        <input id="inp-max-chars" type="number" min="0" max="50000" step="100" style="width:88px;padding:4px 8px;" value="0" />
+      </div>
+      <div class="switch-row" style="cursor:default;">
+        <span data-i18n="uiLanguage">Language</span>
+        <div id="lang-seg" class="seg"></div>
+      </div>
     </div>
 
-    <div class="card">
-      <div class="section-title"><span>官方 Gemini TTS 配置（可选 · 仅手动选 Gemini 时生效）</span><span id="gemini-key-status" class="key-badge missing">未配置</span></div>
-      <div style="font-size:11px;color:var(--fg2);">消耗你自己的 Google AI Studio API Key 额度（云端生成，Auto 模式不会自动扣费）。</div>
-      <input id="inp-gemini-key" type="password" placeholder="粘贴 GEMINI_API_KEY（本地保存，不回传模型）" />
-      <input id="inp-gemini-style" type="text" placeholder="可选风格指令，如：用温和舒缓的播音腔朗读：" />
+    <div class="section">
+      <div class="section-head">
+        <span data-i18n="geminiSection">Gemini API</span>
+        <span id="gemini-key-status" class="key-badge"></span>
+      </div>
+      <div class="sub-note" data-i18n="geminiNote"></div>
+      <input id="inp-gemini-key" type="password" data-i18n-placeholder="geminiKeyPh" />
+      <input id="inp-gemini-style" type="text" data-i18n-placeholder="geminiStylePh" />
       <div class="row-inline" style="justify-content:flex-end;">
-        <button id="btn-save-gemini" class="btn btn-sm btn-primary">保存 Gemini 配置</button>
+        <button id="btn-save-gemini" class="btn btn-sm btn-primary" data-i18n="save">Save</button>
       </div>
     </div>
   </div>
 
   <div id="tab-custom" class="tab-panel">
-    <div class="card">
-      <div class="section-title">输入或粘贴任意内容朗读</div>
-      <textarea id="custom-text" rows="8" placeholder="在此粘贴任意文章、Markdown 或回复内容，点击下方按钮立即朗读…"></textarea>
-      <div class="quick-bar">
-        <button id="btn-speak-custom" class="btn btn-primary">${icon("play_arrow")}<span>朗读输入文本</span></button>
-        <button id="btn-speak-clip-tab" class="btn">${icon("content_paste")}<span>朗读剪贴板</span></button>
-        <button id="btn-stop-custom" class="btn">${icon("stop_circle")}<span>停止</span></button>
+    <div class="section">
+      <textarea id="custom-text" rows="8" data-i18n-placeholder="customPh"></textarea>
+      <div class="row-inline">
+        <button id="btn-speak-custom" class="btn btn-primary">${icon("play_arrow", 15)}<span data-i18n="speakText">Speak</span></button>
+        <button id="btn-speak-clip-tab" class="btn">${icon("content_paste", 15)}<span data-i18n="clipboard">Clipboard</span></button>
+        <button id="btn-stop-custom" class="btn">${icon("stop_circle", 15)}<span data-i18n="stop">Stop</span></button>
       </div>
     </div>
   </div>
 </div>
+<div id="tooltip" class="tooltip" role="tooltip"></div>
 <div id="toast" class="toast"></div>
 <script type="module">${jsCode}</script>
 </body>

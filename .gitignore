@@ -1,0 +1,17 @@
+# Runtime state, logs, PIDs & local secrets
+.state/
+tts_config.local.json
+*.log
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+
+# Node dependencies (reinstalled by install.ps1)
+mcp/node_modules/
+mcp/package-lock.json
+
+# OS files
+.DS_Store
+Thumbs.db

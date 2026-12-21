@@ -1,0 +1,12 @@
+{
+  "name": "read-aloud",
+  "displayName": "Read Aloud Studio (Edge / Gemini / Google / SAPI)",
+  "description": "Multi-engine read-aloud plugin for Antigravity with a native Side Pane MCP App GUI and floating desktop bar. Supports Microsoft Edge Neural TTS, official Gemini Studio TTS, zero-key Google voice, and offline Windows SAPI, with live speed/pitch sliders, per-reply play buttons, and auto-read hooks.",
+  "version": "1.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Read Aloud 语音控制台面板",
+    "切换为微软 Edge 神经语音（晓晓）并把语速调到 1.15",
+    "停止当前朗读"
+  ]
+}

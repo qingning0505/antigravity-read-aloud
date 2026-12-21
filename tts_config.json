@@ -1,0 +1,22 @@
+﻿{
+    "autoRead":  true,
+    "stopOnNewTurn":  true,
+    "engine":  "auto",
+    "fallbackOnError":  true,
+    "edgeVoice":  "zh-CN-XiaoxiaoNeural",
+    "geminiApiKey":  "",
+    "geminiModels":  [
+                         "gemini-3.8-flash-tts",
+                         "gemini-2.5-flash-preview-tts"
+                     ],
+    "geminiVoice":  "Kore",
+    "geminiStylePrompt":  "",
+    "googleLang":  "auto",
+    "sapiVoice":  "",
+    "speed":  1.0,
+    "pitch":  0,
+    "skipCodeBlocks":  true,
+    "maxChars":  1500,
+    "minChars":  2,
+    "requestTimeoutSeconds":  25
+}

@@ -890,10 +890,97 @@ def get_reply_text(conv_id: str, step_index: int) -> str:
 # Markdown -> Natural Speech Cleaning & Progressive Fast-Start Chunking
 # ---------------------------------------------------------------------------
 
+_RE_UUID = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+_RE_HEX_HASH = re.compile(
+    r"(?<![A-Za-z0-9_/-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}(?![A-Za-z0-9_])"
+)
+_RE_INLINE_HASH = re.compile(
+    r"^(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{6,40}$"
+)
+_RE_HEX_COLOR_OR_LIT = re.compile(r"^(?:0x[0-9a-fA-F]+|#[0-9a-fA-F]{3,8})$")
+_RE_CLI_CMD = re.compile(
+    r"^(?:python3?|py|node|npm|npx|pnpm|yarn|git|curl(?:\.exe)?|powershell|pwsh|pip3?|cd|tar|pytest|go|cargo|docker|kubectl)\s+",
+    re.IGNORECASE,
+)
+
+
 def _shorten_path_match(m: re.Match[str]) -> str:
     path_str = m.group(0)
     parts = re.split(r"[\\/]", path_str.rstrip("\\/"))
     return parts[-1] if parts and parts[-1] else path_str
+
+
+def _clean_inline_code(code: str, skip_code: bool) -> str:
+    inner = code.strip()
+    if not inner:
+        return ""
+    if not skip_code:
+        return inner
+
+    # Always drop hashes, UUIDs, hex colors/literals
+    if _RE_UUID.fullmatch(inner) or _RE_INLINE_HASH.fullmatch(inner) or _RE_HEX_COLOR_OR_LIT.fullmatch(inner):
+        return ""
+
+    # Drop CSS custom properties, selectors, CLI flags, shell commands
+    if inner.startswith(("--", "-", ".")) and not re.match(r"^-\d+(?:\.\d+)?(?:\s*Hz|%|x)?$", inner, re.IGNORECASE):
+        return ""
+    if _RE_CLI_CMD.match(inner):
+        return ""
+
+    # Drop code expressions, function calls, declarations, templates
+    if any(ch in inner for ch in "{}[]=<>;$%*~\\|") or "()" in inner or "=>" in inner or "->" in inner or "::" in inner:
+        return ""
+    if re.search(r"\w+\([^)]*\)$", inner):
+        return ""
+
+    has_cjk = bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", inner))
+
+    # Drop non-CJK key: value / CSS property snippets (e.g., border-radius: 9999px, maxChars: 0)
+    if ":" in inner and not has_cjk:
+        return ""
+
+    # Shorten slash paths; drop deep or underscore-heavy paths
+    if "/" in inner:
+        base = inner.rstrip("/").rsplit("/", 1)[-1]
+        if not base or "_" in base or len(base) > 20:
+            return ""
+        return base
+
+    # Keep clean semantic version numbers like v2.2.0 or 3.14.9
+    if re.fullmatch(r"v?\d+(?:\.\d+){1,3}", inner, re.IGNORECASE):
+        return inner
+
+    # Drop snake_case / SCREAMING_SNAKE identifiers, deep member chains, and multi-hyphen technical tokens
+    if "_" in inner or inner.count(".") >= 2 or inner.count("-") >= 2:
+        return ""
+
+    # Drop long non-CJK technical tokens
+    if not has_cjk and len(inner) > 22:
+        return ""
+
+    return inner
+
+
+def _cleanup_orphaned_punctuation(s: str) -> str:
+    for _ in range(3):
+        prev = s
+        s = re.sub(r"\(\s*[,，、/·\-—:：;；\s]*\)", "", s)
+        s = re.sub(r"（\s*[,，、/·\-—:：;；\s]*）", "", s)
+        s = re.sub(r"\[\s*\]|【\s*】|「\s*」|“\s*”", "", s)
+        s = re.sub(r"([（(])\s*[,，、/·:：;；]+\s*", r"\1", s)
+        s = re.sub(r"\s*[,，、/·:：;；]+\s*([）)])", r"\1", s)
+        s = re.sub(r"(?:^|\s)/(?:\s*/)+\s*", " ", s)
+        s = re.sub(r"(?:^|(?<=\s))/(?=\s|$|[，。！？；,.;!?）)])", "", s)
+        s = re.sub(r"([，、,;；])\s*([，、,。！？；.!?;])", r"\2", s)
+        s = re.sub(r"([:：])\s*[—\-]+\s*", r"\1 ", s)
+        s = re.sub(r"([:：])\s*([。！？.!?])", r"\2", s)
+        s = re.sub(r"\s+([，。！？；：、）)】」])", r"\1", s)
+        s = re.sub(r"([（(【「])\s+", r"\1", s)
+        if s == prev:
+            break
+    return s
 
 
 def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_chars: int = 0) -> str:
@@ -915,17 +1002,29 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
             if block.count("\n") >= 2:
                 return f"\n{code_one}\n"
             inner = re.sub(r"^```[^\n]*\n?|\n?```$", "", block).strip()
-            return f" {inner} " if len(inner) <= 40 else f"\n{code_one}\n"
+            cleaned_inner = _clean_inline_code(inner, True)
+            return f" {cleaned_inner} " if cleaned_inner else f"\n{code_one}\n"
         s = re.sub(r"```[\s\S]*?```", _code_repl, s)
     else:
         s = re.sub(r"```[^\n]*\n?", "", s).replace("```", "")
 
+    # Strip Markdown badge links [![alt](img)](url), images, and links
+    s = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", s)
     s = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"\(\s*(?:https?|file|customization|sidecar)://[^\s)]+\s*\)", "", s)
     s = re.sub(r"(?:https?|file|customization|sidecar)://\S+", "", s)
     s = re.sub(r"[A-Za-z]:\\(?:[^\\\s`\"'<>|()]+\\)+[^\\\s`\"'<>|()]*", _shorten_path_match, s)
-    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"`([^`]+)`", lambda m: _clean_inline_code(m.group(1), skip_code_blocks), s)
+
+    if skip_code_blocks:
+        s = _RE_UUID.sub("", s)
+        s = _RE_HEX_HASH.sub("", s)
+        s = re.sub(r"(?<!\w)#[0-9a-fA-F]{3,8}\b", "", s)
+        s = re.sub(r"\b0x[0-9a-fA-F]{2,}\b", "", s)
+        s = re.sub(r"(?<!\w)--[a-z][a-z0-9-]*(?:-\*)?", "", s)
+        s = re.sub(r"(?<![:\w])(?:[A-Za-z0-9_.-]+/){2,}[A-Za-z0-9_.-]+", _shorten_path_match, s)
+
     s = re.sub(r"^\s*[-*_]{3,}\s*$", "", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$", "", s, flags=re.MULTILINE)
     s = re.sub(
@@ -943,11 +1042,13 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
     s = re.sub(r"~~(.+?)~~", r"\1", s)
     s = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", s)
     s = re.sub(rf"(?:{re.escape(code_one)}\s*){{2,}}", f"{code_many}\n", s)
+    s = _cleanup_orphaned_punctuation(s)
 
     lines = [ln.strip() for ln in s.split("\n")]
     cleaned_lines: list[str] = []
     for ln in lines:
-        if not ln:
+        ln = re.sub(r"^[,，、/·:：—\-]+\s*", "", ln).strip()
+        if not ln or re.fullmatch(r"[\W_]+", ln):
             continue
         if ln[-1] not in "。！？；.!?;：:）)】」\"'":
             if re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", ln):

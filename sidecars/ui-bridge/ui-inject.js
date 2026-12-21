@@ -31,7 +31,7 @@
       reset: "点击重置",
       autoRead: "自动朗读回复",
       stopOnNewTurn: "新消息自动打断",
-      skipCodeBlocks: "跳过代码块",
+      skipCodeBlocks: "跳过代码与技术符号",
       uiLanguage: "界面语言",
       langAuto: "自动",
       auto: "自动",
@@ -63,7 +63,7 @@
       reset: "Click to reset",
       autoRead: "Auto-read replies",
       stopOnNewTurn: "Interrupt on send",
-      skipCodeBlocks: "Skip code blocks",
+      skipCodeBlocks: "Skip code & symbols",
       uiLanguage: "Language",
       langAuto: "Auto",
       auto: "Auto",
@@ -754,6 +754,11 @@
       } else {
         n.remove();
       }
+    }
+    // Preserve inline <code> boundaries as backticks so tts_engine filters hashes/flags/vars identically
+    for (const codeEl of clone.querySelectorAll("code")) {
+      const raw = (codeEl.textContent || "").trim();
+      codeEl.replaceWith(document.createTextNode(raw ? `\`${raw}\`` : ""));
     }
     return (clone.innerText || clone.textContent || "").replace(/\s+\n/g, "\n").trim();
   }

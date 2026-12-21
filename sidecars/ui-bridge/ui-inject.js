@@ -117,6 +117,7 @@
   let tooltipEl = null;
   let tooltipTimer = null;
   let tooltipOwner = null;
+  let configLockUntil = 0;
 
   const state = {
     playing: false,
@@ -149,9 +150,12 @@
     const cfgLang = String(state.config.language || "auto").toLowerCase();
     if (cfgLang.startsWith("zh")) return "zh-CN";
     if (cfgLang.startsWith("en")) return "en";
+    const docLang = String(document.documentElement.lang || "").toLowerCase();
+    if (docLang.startsWith("zh")) return "zh-CN";
+    const navLang = String(navigator.language || "").toLowerCase();
+    if (navLang.startsWith("zh")) return "zh-CN";
     if (state.resolvedLanguage) return state.resolvedLanguage;
-    const hostLang = String(document.documentElement.lang || navigator.language || "en").toLowerCase();
-    return hostLang.startsWith("zh") ? "zh-CN" : "en";
+    return "en";
   }
 
   function t(key) {
@@ -936,6 +940,7 @@
   }
 
   async function savePatch(patch) {
+    configLockUntil = Date.now() + 2500;
     state.config = { ...state.config, ...patch };
     const res = await rpc("updateConfig", { patch }).catch((err) => ({ ok: false, error: err.message }));
     if (res && res.ok !== false) {
@@ -1177,10 +1182,12 @@
     state.playing = Boolean(st.playing);
     state.replyKey = st.replyKey || "";
     if (st.effectiveEngine) state.effectiveEngine = st.effectiveEngine;
-    if (st.language) state.config.language = st.language;
     if (st.resolvedLanguage) state.resolvedLanguage = st.resolvedLanguage;
-    if (typeof st.autoRead === "boolean") state.config.autoRead = st.autoRead;
-    if (typeof st.skipCodeBlocks === "boolean") state.config.skipCodeBlocks = st.skipCodeBlocks;
+    if (Date.now() >= configLockUntil) {
+      if (typeof st.language === "string" && st.language) state.config.language = st.language;
+      if (typeof st.autoRead === "boolean") state.config.autoRead = st.autoRead;
+      if (typeof st.skipCodeBlocks === "boolean") state.config.skipCodeBlocks = st.skipCodeBlocks;
+    }
     updatePlayingIndicators();
     if (popoverEl && !popoverEl.contains(document.activeElement)) {
       renderPopoverContents();

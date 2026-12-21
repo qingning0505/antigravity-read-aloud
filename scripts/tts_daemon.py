@@ -272,9 +272,22 @@ def run_daemon(prewarm: bool = True) -> int:
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
+    script_mtime_ms = int(
+        max(
+            Path(__file__).resolve().stat().st_mtime,
+            Path(tts_engine.__file__).resolve().stat().st_mtime,
+        )
+        * 1000
+    )
     tts_engine._atomic_write_text(
         tts_engine.DAEMON_INFO_FILE,
-        json.dumps({"pid": os.getpid(), "port": port, "token": token, "startedAt": time.time()}),
+        json.dumps({
+            "pid": os.getpid(),
+            "port": port,
+            "token": token,
+            "scriptMtimeMs": script_mtime_ms,
+            "startedAt": time.time(),
+        }),
     )
     tts_engine.log(f"Warm TTS daemon listening on 127.0.0.1:{port} (pid={os.getpid()})")
 

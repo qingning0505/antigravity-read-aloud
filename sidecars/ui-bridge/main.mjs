@@ -19,6 +19,7 @@ const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, "..", "..");
 const STATE_DIR = path.join(PLUGIN_ROOT, ".state");
 const DAEMON_PY = path.join(PLUGIN_ROOT, "scripts", "tts_daemon.py");
+const ENGINE_PY = path.join(PLUGIN_ROOT, "scripts", "tts_engine.py");
 const SPEAK_PY = path.join(PLUGIN_ROOT, "scripts", "speak.py");
 const DAEMON_INFO = path.join(STATE_DIR, "daemon.json");
 const SIDECAR_PID = path.join(STATE_DIR, "sidecar.pid");
@@ -96,6 +97,21 @@ let daemonChild = null;
 let daemonRestartTimer = null;
 let shuttingDown = false;
 
+function currentScriptMtimeMs() {
+  try {
+    return Math.floor(Math.max(fs.statSync(DAEMON_PY).mtimeMs, fs.statSync(ENGINE_PY).mtimeMs));
+  } catch {
+    return 0;
+  }
+}
+
+function isDaemonStale(info) {
+  if (!info) return true;
+  const recorded = Number(info.scriptMtimeMs || 0);
+  const disk = currentScriptMtimeMs();
+  return !recorded || (disk > 0 && recorded + 1000 < disk);
+}
+
 function readDaemonInfo() {
   try {
     if (!fs.existsSync(DAEMON_INFO)) return null;
@@ -107,9 +123,44 @@ function readDaemonInfo() {
   return null;
 }
 
+let recyclingStaleDaemon = false;
+
+async function recycleStaleDaemon(info) {
+  if (recyclingStaleDaemon) return;
+  recyclingStaleDaemon = true;
+  try {
+    log(`Recycling stale TTS daemon (pid=${info.pid}) after plugin update...`);
+    try {
+      await fetch(`http://127.0.0.1:${info.port}/shutdown`, {
+        method: "POST",
+        headers: { "X-RA-Token": info.token, "Content-Type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.timeout(1500),
+      });
+    } catch {}
+    const deadline = Date.now() + 1200;
+    while (Date.now() < deadline && isPidAlive(Number(info.pid))) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    if (isPidAlive(Number(info.pid))) {
+      try { process.kill(Number(info.pid), "SIGTERM"); } catch {}
+    }
+    try { fs.unlinkSync(DAEMON_INFO); } catch {}
+  } finally {
+    recyclingStaleDaemon = false;
+  }
+  ensureDaemonRunning();
+}
+
 function ensureDaemonRunning() {
-  if (shuttingDown) return;
-  if (readDaemonInfo()) return;
+  if (shuttingDown || recyclingStaleDaemon) return;
+  const existing = readDaemonInfo();
+  if (existing) {
+    if (isDaemonStale(existing)) {
+      void recycleStaleDaemon(existing);
+    }
+    return;
+  }
   if (daemonChild && !daemonChild.killed && daemonChild.exitCode === null) return;
 
   log("Starting warm Python TTS daemon...");
@@ -134,7 +185,7 @@ async function waitForDaemon(maxWaitMs = 5000) {
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
     const info = readDaemonInfo();
-    if (info) return info;
+    if (info && !isDaemonStale(info)) return info;
     await new Promise((r) => setTimeout(r, 120));
   }
   return readDaemonInfo();
@@ -299,6 +350,8 @@ async function handleBridgeRequest(client, expectedNonce, rawPayload) {
     } else if (method === "updateConfig") {
       const patch = sanitizeBridgePatch(params.patch || params);
       result = await callDaemon("/config", "POST", { patch });
+      lastStatusJson = "";
+      setTimeout(() => void broadcastStatus(), 150);
     } else if (method === "openGui") {
       result = launchDesktopGui();
     } else {
@@ -421,11 +474,13 @@ async function broadcastStatus() {
       engine: st?.playback?.engine || st?.effectiveEngine || "",
       voice: st?.playback?.voice || "",
       effectiveEngine: st?.effectiveEngine || "",
-      language: st?.config?.language || "auto",
       resolvedLanguage: st?.resolvedLanguage || "",
       autoRead: Boolean(st?.config?.autoRead),
       skipCodeBlocks: Boolean(st?.config?.skipCodeBlocks),
     };
+    if (typeof st?.config?.language === "string" && st.config.language) {
+      compact.language = st.config.language;
+    }
     const serialized = JSON.stringify(compact);
     if (serialized !== lastStatusJson) {
       lastStatusJson = serialized;

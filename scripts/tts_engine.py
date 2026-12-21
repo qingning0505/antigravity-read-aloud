@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import atexit
 import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -170,6 +171,8 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 # In-process caches & locks (kept warm inside tts_daemon.py!)
 _CONFIG_LOCK = threading.Lock()
 _STATUS_LOCK = threading.Lock()
+_ONECORE_LOCK = threading.Lock()
+_ONECORE_WORKER: Optional["_OneCoreWorker"] = None
 _KOKORO_LOCK = threading.Lock()
 _KOKORO_INSTANCE: Any = None
 _KOKORO_DIR_LOADED: str = ""
@@ -341,7 +344,7 @@ def get_effective_engine(cfg: dict[str, Any]) -> str:
         return "google"
     if eng in ("edge", "onecore", "kokoro", "gemini", "google", "sapi"):
         return eng
-    return "edge" if has_edge_tts() else ("onecore" if os.name == "nt" else "google")
+    return "edge" if has_edge_tts() else "onecore"
 
 
 # ---------------------------------------------------------------------------
@@ -583,22 +586,15 @@ def stop_playback() -> bool:
                 pid = int(pid_str)
                 # Never kill the warm daemon itself — only standalone worker processes
                 if pid != os.getpid() and pid != daemon_pid:
-                    if os.name == "nt":
-                        res = subprocess.run(
-                            ["taskkill", "/PID", str(pid), "/T", "/F"],
-                            stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            creationflags=CREATE_NO_WINDOW,
-                            timeout=3,
-                        )
-                        stopped = stopped or (res.returncode == 0)
-                    else:
-                        try:
-                            os.kill(pid, 15)
-                            stopped = True
-                        except ProcessLookupError:
-                            pass
+                    res = subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=CREATE_NO_WINDOW,
+                        timeout=3,
+                    )
+                    stopped = stopped or (res.returncode == 0)
         except Exception as e:
             log(f"stop_playback error: {e}")
 
@@ -668,11 +664,8 @@ def spawn_detached_worker(
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
         "cwd": str(PLUGIN_ROOT),
+        "creationflags": CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
     }
-    if os.name == "nt":
-        popen_kwargs["creationflags"] = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-    else:
-        popen_kwargs["start_new_session"] = True
 
     subprocess.Popen(cmd, **popen_kwargs)
     return txt_file
@@ -839,7 +832,7 @@ def _shorten_path_match(m: re.Match[str]) -> str:
     return parts[-1] if parts and parts[-1] else path_str
 
 
-def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_chars: int = 1500) -> str:
+def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_chars: int = 0) -> str:
     if not text:
         return ""
 
@@ -872,7 +865,7 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
         s,
         flags=re.MULTILINE,
     )
-    s = re.sub(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*$", r"\1。", s, flags=re.MULTILINE)
+    s = re.sub(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*$", r"\1", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*>\s?", "", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*[-*+]\s+", "", s, flags=re.MULTILINE)
     s = re.sub(r"^\s*\d+\.\s+", "", s, flags=re.MULTILINE)
@@ -888,7 +881,10 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
         if not ln:
             continue
         if ln[-1] not in "。！？；.!?;：:）)】」\"'":
-            ln += "。"
+            if re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", ln):
+                ln += "。"
+            else:
+                ln += "."
         cleaned_lines.append(ln)
 
     result = "\n".join(cleaned_lines)
@@ -984,7 +980,7 @@ def split_into_chunks(text: str, max_len: int, first_max_len: int = 0) -> list[s
 # ---------------------------------------------------------------------------
 
 def get_kokoro_engine(model_dir: Path) -> Any:
-    """Load and cache Kokoro INT8 OfflineTts instance in memory (warm reuse!)."""
+    """Load and cache Kokoro OfflineTts instance in memory (prefer FP32 over INT8 to avoid static)."""
     global _KOKORO_INSTANCE, _KOKORO_DIR_LOADED
     dir_str = str(model_dir.resolve())
     with _KOKORO_LOCK:
@@ -993,9 +989,12 @@ def get_kokoro_engine(model_dir: Path) -> Any:
 
         import sherpa_onnx
 
-        model_file = model_dir / "model.int8.onnx"
+        # Prefer FP32 model.onnx (clean audio) when present; fall back to INT8
+        model_file = model_dir / "model.onnx"
+        precision = "FP32"
         if not model_file.exists():
-            model_file = model_dir / "model.onnx"
+            model_file = model_dir / "model.int8.onnx"
+            precision = "INT8"
         lexicons = []
         for lx in ("lexicon-us-en.txt", "lexicon-zh.txt"):
             if (model_dir / lx).exists():
@@ -1025,7 +1024,7 @@ def get_kokoro_engine(model_dir: Path) -> Any:
         )
         t0 = time.perf_counter()
         tts = sherpa_onnx.OfflineTts(cfg)
-        log(f"Loaded Kokoro INT8 ({threads} threads) in {time.perf_counter() - t0:.2f}s")
+        log(f"Loaded Kokoro {precision} ({threads} threads) in {time.perf_counter() - t0:.2f}s")
         _KOKORO_INSTANCE = tts
         _KOKORO_DIR_LOADED = dir_str
         return tts
@@ -1047,19 +1046,171 @@ def synthesize_kokoro(
     except Exception:
         sid = 45
 
-    audio = tts.generate(text, sid=sid, speed=max(0.5, min(2.0, float(speed))))
+    # Serialize native ONNX generation calls; OfflineTts is not safe for concurrent generate()
+    with _KOKORO_LOCK:
+        audio = tts.generate(text, sid=sid, speed=max(0.5, min(2.0, float(speed))))
     if not audio.samples:
         raise RuntimeError("Kokoro generated empty audio")
 
-    # Apply subtle sample-rate pitch shift if pitch != 0 (-50..+50Hz -> ~0.88x..1.12x)
-    sr = int(audio.sample_rate)
-    if pitch != 0:
-        factor = max(0.82, min(1.20, 1.0 + (pitch / 250.0)))
-        sr = max(8000, int(round(sr * factor)))
-
     out_wav = out_dir / f"kokoro_{uuid.uuid4().hex[:8]}.wav"
-    sherpa_onnx.write_wave(str(out_wav), audio.samples, sr)
+    sherpa_onnx.write_wave(str(out_wav), audio.samples, int(audio.sample_rate))
     return out_wav
+
+
+_ONECORE_WORKER_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]
+
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+$asTaskStream = $asTaskGeneric.MakeGenericMethod([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
+$asTaskUint = $asTaskGeneric.MakeGenericMethod([uint32])
+
+$synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
+$allVoices = @([Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices)
+[Console]::Out.WriteLine('READY')
+[Console]::Out.Flush()
+
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  if (-not $line) { continue }
+  try {
+    $req = $line | ConvertFrom-Json
+    $target = [string]$req.voice
+    if ($target) {
+      $v = $allVoices | Where-Object {
+        $_.DisplayName -eq $target -or $_.DisplayName.IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+      } | Select-Object -First 1
+      if ($v) { $synth.Voice = $v }
+    }
+    $synth.Options.SpeakingRate = [double]$req.rate
+    $synth.Options.AudioPitch = [double]$req.pitch
+    $text = Get-Content -LiteralPath ([string]$req.textFile) -Raw -Encoding UTF8
+    $stream = $asTaskStream.Invoke($null, @($synth.SynthesizeTextToStreamAsync($text))).Result
+    $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
+    $null = $asTaskUint.Invoke($null, @($reader.LoadAsync([uint32]$stream.Size))).Result
+    $bytes = New-Object byte[] $stream.Size
+    $reader.ReadBytes($bytes)
+    [System.IO.File]::WriteAllBytes([string]$req.outWav, $bytes)
+    $reader.Dispose()
+    $stream.Dispose()
+    [Console]::Out.WriteLine('OK')
+  } catch {
+    $msg = ($_.Exception.Message -replace '[\r\n]+', ' ')
+    [Console]::Out.WriteLine("ERR:$msg")
+  }
+  [Console]::Out.Flush()
+}
+$synth.Dispose()
+"""
+
+
+class _OneCoreWorker:
+    """Persistent WinRT SpeechSynthesizer worker: eliminates per-chunk PowerShell cold start."""
+
+    def __init__(self) -> None:
+        self._proc: Optional[subprocess.Popen[str]] = None
+        self._script_path: Optional[Path] = None
+
+    def _ensure_started(self) -> subprocess.Popen[str]:
+        if self._proc is not None and self._proc.poll() is None:
+            return self._proc
+        self.close()
+        ensure_state_dir()
+        script_path = STATE_DIR / f"onecore_worker_{os.getpid()}.ps1"
+        _atomic_write_text(script_path, _ONECORE_WORKER_SCRIPT)
+        self._script_path = script_path
+        proc = subprocess.Popen(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(script_path),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=CREATE_NO_WINDOW,
+        )
+        ready = proc.stdout.readline().strip() if proc.stdout else ""
+        if ready != "READY":
+            err = proc.stderr.read().strip() if proc.stderr else ""
+            proc.kill()
+            raise RuntimeError(f"OneCore worker failed to start: {err or ready}")
+        self._proc = proc
+        return proc
+
+    def synthesize(self, voice: str, rate: float, pitch: float, text_file: Path, out_wav: Path) -> None:
+        payload = json.dumps(
+            {
+                "voice": voice,
+                "rate": round(rate, 2),
+                "pitch": round(pitch, 2),
+                "textFile": str(text_file),
+                "outWav": str(out_wav),
+            },
+            ensure_ascii=True,
+        )
+        for attempt in range(2):
+            proc = self._ensure_started()
+            try:
+                assert proc.stdin is not None and proc.stdout is not None
+                proc.stdin.write(payload + "\n")
+                proc.stdin.flush()
+                reply = proc.stdout.readline().strip()
+            except Exception as e:
+                self.close()
+                if attempt == 0:
+                    continue
+                raise RuntimeError(f"OneCore worker IO failed: {e}")
+            if reply == "OK":
+                return
+            if not reply and attempt == 0:
+                self.close()
+                continue
+            raise RuntimeError(f"OneCore synth failed: {reply or 'worker exited'}")
+
+    def close(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if self._script_path is not None:
+            try:
+                self._script_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._script_path = None
+
+
+def _shutdown_onecore_worker() -> None:
+    global _ONECORE_WORKER
+    if _ONECORE_WORKER is not None:
+        _ONECORE_WORKER.close()
+        _ONECORE_WORKER = None
+
+
+atexit.register(_shutdown_onecore_worker)
 
 
 def synthesize_onecore_wav(
@@ -1069,76 +1220,35 @@ def synthesize_onecore_wav(
     pitch: int,
     out_dir: Path,
 ) -> Path:
-    """Synthesize via Windows OneCore WinRT (~58ms!) with native SpeakingRate & AudioPitch."""
+    """Synthesize via persistent Windows OneCore WinRT worker with native SpeakingRate & AudioPitch."""
     if os.name != "nt":
         raise RuntimeError("Windows OneCore is Windows-only")
 
+    global _ONECORE_WORKER
     out_wav = out_dir / f"onecore_{uuid.uuid4().hex[:8]}.wav"
     txt_file = out_dir / f"onecore_{uuid.uuid4().hex[:8]}.txt"
-    ps_file = out_dir / f"onecore_{uuid.uuid4().hex[:8]}.ps1"
     txt_file.write_text(text, encoding="utf-8")
 
     # OneCore AudioPitch range: 0.0 to 2.0 (1.0 = normal)
     oc_pitch = max(0.5, min(1.8, 1.0 + (pitch / 100.0)))
     oc_rate = max(0.5, min(2.0, float(speed)))
 
-    ps_body = """
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]
-$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]
-
-function Await-WinRT($op, $type) {
-  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-  })[0].MakeGenericMethod($type)
-  return $m.Invoke($null, @($op)).Result
-}
-
-$synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
-$target = $env:RA_VOICE
-if ($target) {
-  $v = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.DisplayName -eq $target -or $_.DisplayName.IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1
-  if ($v) { $synth.Voice = $v }
-}
-$synth.Options.SpeakingRate = [double]::Parse($env:RA_RATE, [System.Globalization.CultureInfo]::InvariantCulture)
-$synth.Options.AudioPitch = [double]::Parse($env:RA_PITCH, [System.Globalization.CultureInfo]::InvariantCulture)
-$text = Get-Content -LiteralPath $env:RA_TEXT_FILE -Raw -Encoding UTF8
-$stream = Await-WinRT ($synth.SynthesizeTextToStreamAsync($text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
-$reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
-$null = Await-WinRT ($reader.LoadAsync([uint32]$stream.Size)) ([uint32])
-$bytes = New-Object byte[] $stream.Size
-$reader.ReadBytes($bytes)
-[System.IO.File]::WriteAllBytes($env:RA_OUT_WAV, $bytes)
-$reader.Dispose()
-$stream.Dispose()
-$synth.Dispose()
-"""
-    ps_file.write_text(ps_body, encoding="utf-8")
-    env = {
-        **os.environ,
-        "RA_VOICE": voice or "Microsoft Yaoyao",
-        "RA_RATE": f"{oc_rate:.2f}",
-        "RA_PITCH": f"{oc_pitch:.2f}",
-        "RA_TEXT_FILE": str(txt_file),
-        "RA_OUT_WAV": str(out_wav),
-    }
     try:
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(ps_file)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            env=env,
-            creationflags=CREATE_NO_WINDOW,
-            timeout=20,
-        )
-        if res.returncode != 0 or not out_wav.exists() or out_wav.stat().st_size < 128:
-            raise RuntimeError(f"OneCore synth failed: {res.stderr.strip()}")
+        with _ONECORE_LOCK:
+            if _ONECORE_WORKER is None:
+                _ONECORE_WORKER = _OneCoreWorker()
+            _ONECORE_WORKER.synthesize(
+                voice=voice or "Microsoft Yaoyao",
+                rate=oc_rate,
+                pitch=oc_pitch,
+                text_file=txt_file,
+                out_wav=out_wav,
+            )
+        if not out_wav.exists() or out_wav.stat().st_size < 128:
+            raise RuntimeError("OneCore synth produced empty audio")
         return out_wav
     finally:
         txt_file.unlink(missing_ok=True)
-        ps_file.unlink(missing_ok=True)
 
 
 def synthesize_edge_tts(
@@ -1152,21 +1262,34 @@ def synthesize_edge_tts(
 
     rate_pct = max(-50, min(100, int(round((speed - 1.0) * 100))))
     pitch_hz = max(-50, min(50, int(round(pitch))))
-    out_path = out_dir / f"edge_{uuid.uuid4().hex[:8]}.mp3"
 
-    async def _run() -> None:
-        comm = edge_tts.Communicate(
-            text=text,
-            voice=voice or "zh-CN-XiaoxiaoNeural",
-            rate=f"{rate_pct:+d}%",
-            pitch=f"{pitch_hz:+d}Hz",
-        )
-        await comm.save(str(out_path))
+    last_err: Optional[Exception] = None
+    for attempt in range(2):
+        out_path = out_dir / f"edge_{uuid.uuid4().hex[:8]}.mp3"
 
-    asyncio.run(_run())
-    if not out_path.exists() or out_path.stat().st_size < 128:
-        raise RuntimeError("Edge TTS returned empty audio")
-    return out_path
+        async def _run() -> None:
+            comm = edge_tts.Communicate(
+                text=text,
+                voice=voice or "zh-CN-XiaoxiaoNeural",
+                rate=f"{rate_pct:+d}%",
+                pitch=f"{pitch_hz:+d}Hz",
+            )
+            await comm.save(str(out_path))
+
+        try:
+            asyncio.run(_run())
+            if out_path.exists() and out_path.stat().st_size >= 128:
+                return out_path
+            raise RuntimeError("Edge TTS returned empty audio")
+        except Exception as e:
+            out_path.unlink(missing_ok=True)
+            last_err = e
+            if attempt == 0:
+                log(f"Edge TTS transient error (retrying once): {e}")
+                time.sleep(0.4)
+            else:
+                raise
+    raise last_err or RuntimeError("Edge TTS failed")
 
 
 def synthesize_gemini(
@@ -1181,7 +1304,8 @@ def synthesize_gemini(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY not configured")
 
-    prompt_text = f"{style_prompt}\n{text}" if style_prompt else text
+    prefix = style_prompt.strip() if style_prompt else "Read the following text aloud naturally and verbatim without answering or adding commentary:"
+    prompt_text = f"{prefix}\n{text}"
     payload = {
         "contents": [{"parts": [{"text": prompt_text}]}],
         "generationConfig": {
@@ -1398,7 +1522,9 @@ def play_audio_file(audio_path: Path, speed: float, my_token: str, stop_check=No
     try:
         if abs(speed - 1.0) > 0.02:
             mci_speed = max(500, min(2000, int(round(speed * 1000))))
-            _mci_send(f"set {alias} speed {mci_speed}")
+            sp_err, sp_msg = _mci_send(f"set {alias} speed {mci_speed}")
+            if sp_err != 0:
+                log(f"MCI set speed {mci_speed} unsupported for {audio_path.suffix}: {sp_msg}")
 
         err, msg = _mci_send(f"play {alias}")
         if err != 0:

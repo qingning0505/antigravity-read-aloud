@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Read Aloud Studio", version: "2.0.0" }, {});
+const app = new App({ name: "Read Aloud Studio", version: "2.1.0" }, {});
 
 // Official Google Material Symbols SVG paths (viewBox="0 -960 960 960")
 const MS_PATHS = {
@@ -30,8 +30,8 @@ function makeIconSvg(name, size = 16) {
 }
 
 const state = {
-  effectiveEngine: "kokoro",
-  kokoroAvailable: true,
+  effectiveEngine: "edge",
+  kokoroAvailable: false,
   edgeAvailable: true,
   geminiApiKeyConfigured: false,
   playback: { playing: false },
@@ -39,20 +39,20 @@ const state = {
     autoRead: true,
     stopOnNewTurn: true,
     engine: "auto",
-    kokoroVoice: "45",
-    onecoreVoice: "Microsoft Yaoyao",
     edgeVoice: "zh-CN-XiaoxiaoNeural",
+    onecoreVoice: "Microsoft Yaoyao",
+    kokoroVoice: "45",
     geminiVoice: "Kore",
-    geminiModels: ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"],
+    geminiModels: ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"],
     geminiStylePrompt: "",
     googleLang: "auto",
     sapiVoice: "",
     speed: 1.05,
     pitch: 0,
     skipCodeBlocks: true,
-    maxChars: 1500,
+    maxChars: 0,
   },
-  voices: { kokoro: [], onecore: [], edge: [], gemini: [], google: [], sapi: [] },
+  voices: { edge: [], onecore: [], kokoro: [], gemini: [], google: [], sapi: [] },
   conversations: [],
   activeConversationId: "",
   replies: [],
@@ -60,11 +60,11 @@ const state = {
 };
 
 const ENGINE_META = [
-  { id: "auto", name: "Auto 智能", desc: "Gemini(有Key) → Kokoro本地 → OneCore → Edge" },
-  { id: "kokoro", name: "Kokoro 本地神经", desc: "离线免费 · 103种中英双语神经音色 · 无网络延迟" },
-  { id: "onecore", name: "OneCore 零等待", desc: "58ms即点即响 · 微软瑶瑶/康康离线 · 原生音高" },
-  { id: "edge", name: "Edge 神经语音", desc: "微软晓晓/云希 · 极自然 · 原生SSML语速/音高" },
-  { id: "gemini", name: "Gemini Studio", desc: "官方 Gemini 3.8/2.5 TTS · 30种演播室音色" },
+  { id: "auto", name: "Auto 智能", desc: "默认 Edge 神经（最自然） → OneCore 离线兜底" },
+  { id: "edge", name: "Edge 神经语音", desc: "微软晓晓/晓臻/云希 · 最自然免费 · 原生语速/音高" },
+  { id: "onecore", name: "OneCore 极速", desc: "常驻 WinRT 离线 · 微软瑶瑶/康康 · 原生音高" },
+  { id: "kokoro", name: "Kokoro 本地神经", desc: "离线中英双语 · 推荐 FP32 模型无电流声" },
+  { id: "gemini", name: "Gemini Studio", desc: "云端按量付费 · Gemini 3.8 Flash TTS · 需填 Key" },
   { id: "google", name: "Google 免Key", desc: "Google 语音 · 零依赖自动识别中英日" },
   { id: "sapi", name: "Windows SAPI", desc: "传统系统离线语音 · 支持 SSML 音高" },
 ];
@@ -107,17 +107,43 @@ async function callTool(name, args = {}) {
   return res?.structuredContent || {};
 }
 
-async function refreshState(includeVoices = false) {
+async function refreshState(includeVoices = false, includeReplies = false) {
   try {
     const data = await callTool("app_get_state", {
       conversationId: state.activeConversationId || "",
       includeVoices,
+      includeReplies,
     });
     mergeState(data);
     renderHeader();
-    renderRepliesTab();
+    if (includeReplies) {
+      renderRepliesTab();
+    } else {
+      syncReplyPlayingState();
+    }
     if (includeVoices) renderSettingsTab();
   } catch {}
+}
+
+function syncReplyPlayingState() {
+  const playingConv = state.playback?.playing ? state.playback.convId : "";
+  const playingStep = state.playback?.playing ? Number(state.playback.stepIndex) : -999;
+  document.querySelectorAll("#replies-list .reply-card").forEach((card) => {
+    const btn = card.querySelector("button[data-step]");
+    if (!btn) return;
+    const isThisPlaying =
+      playingConv === state.activeConversationId && playingStep === Number(btn.dataset.step);
+    card.classList.toggle("is-playing", isThisPlaying);
+    const wantedAction = isThisPlaying ? "stop-reply" : "play-reply";
+    if (btn.dataset.action !== wantedAction) {
+      btn.dataset.action = wantedAction;
+      btn.className = "btn btn-sm " + (isThisPlaying ? "btn-danger" : "btn-primary");
+      btn.replaceChildren(makeIconSvg(isThisPlaying ? "stop_circle" : "play_arrow", 15));
+      const lbl = document.createElement("span");
+      lbl.textContent = isThisPlaying ? "停止" : "朗读";
+      btn.appendChild(lbl);
+    }
+  });
 }
 
 async function patchConfig(patch, silent = false) {
@@ -144,7 +170,7 @@ function schedulePolling() {
   clearTimeout(pollTimer);
   const interval = state.playback?.playing ? 1400 : 5000;
   pollTimer = setTimeout(async () => {
-    await refreshState(false);
+    await refreshState(false, false);
     schedulePolling();
   }, interval);
 }
@@ -311,23 +337,23 @@ function renderSettingsTab() {
     let selectedVal = "";
     let configKey = "kokoroVoice";
 
-    if (activeEng === "kokoro") {
-      voiceLabel.textContent = "Kokoro 本地神经音色 (103 中英双语精选)";
-      options = state.voices.kokoro || [];
-      selectedVal = String(state.config.kokoroVoice || "45");
-      configKey = "kokoroVoice";
-    } else if (activeEng === "onecore") {
-      voiceLabel.textContent = "Windows OneCore 极速离线音色 (58ms)";
-      options = state.voices.onecore || [];
-      selectedVal = String(state.config.onecoreVoice || "Microsoft Yaoyao");
-      configKey = "onecoreVoice";
-    } else if (activeEng === "edge") {
-      voiceLabel.textContent = "Edge 神经语音音色";
+    if (activeEng === "edge") {
+      voiceLabel.textContent = "Edge 神经语音音色（免费自然）";
       options = state.voices.edge || [];
       selectedVal = state.config.edgeVoice || "zh-CN-XiaoxiaoNeural";
       configKey = "edgeVoice";
+    } else if (activeEng === "onecore") {
+      voiceLabel.textContent = "Windows OneCore 离线音色";
+      options = state.voices.onecore || [];
+      selectedVal = String(state.config.onecoreVoice || "Microsoft Yaoyao");
+      configKey = "onecoreVoice";
+    } else if (activeEng === "kokoro") {
+      voiceLabel.textContent = "Kokoro 本地神经音色 (中英双语)";
+      options = state.voices.kokoro || [];
+      selectedVal = String(state.config.kokoroVoice || "45");
+      configKey = "kokoroVoice";
     } else if (activeEng === "gemini") {
-      voiceLabel.textContent = "Gemini Studio 音色 (30种)";
+      voiceLabel.textContent = "Gemini Studio 音色 (30种 · 云端按量计费)";
       options = state.voices.gemini || [];
       selectedVal = state.config.geminiVoice || "Kore";
       configKey = "geminiVoice";
@@ -376,7 +402,7 @@ function renderSettingsTab() {
   setChk("chk-skip-code", state.config.skipCodeBlocks);
 
   const maxCharsEl = document.getElementById("inp-max-chars");
-  if (maxCharsEl) maxCharsEl.value = String(state.config.maxChars ?? 1500);
+  if (maxCharsEl) maxCharsEl.value = String(state.config.maxChars ?? 0);
 
   const keyStatus = document.getElementById("gemini-key-status");
   if (keyStatus) {
@@ -438,11 +464,11 @@ function bindEvents() {
 
   document.getElementById("conv-select")?.addEventListener("change", async (e) => {
     state.activeConversationId = e.target.value;
-    await refreshState(false);
+    await refreshState(false, true);
   });
 
   document.getElementById("btn-refresh-replies")?.addEventListener("click", async () => {
-    await refreshState(false);
+    await refreshState(false, true);
     showToast("已刷新回复列表");
   });
 
@@ -474,7 +500,7 @@ function bindEvents() {
   });
 
   document.getElementById("voice-select")?.addEventListener("change", (e) => {
-    const key = e.target.dataset.configKey || "kokoroVoice";
+    const key = e.target.dataset.configKey || "edgeVoice";
     patchConfig({ [key]: e.target.value });
   });
 
@@ -499,7 +525,10 @@ function bindEvents() {
   document.getElementById("chk-auto-read")?.addEventListener("change", (e) => patchConfig({ autoRead: e.target.checked }));
   document.getElementById("chk-stop-turn")?.addEventListener("change", (e) => patchConfig({ stopOnNewTurn: e.target.checked }));
   document.getElementById("chk-skip-code")?.addEventListener("change", (e) => patchConfig({ skipCodeBlocks: e.target.checked }));
-  document.getElementById("inp-max-chars")?.addEventListener("change", (e) => patchConfig({ maxChars: Number(e.target.value) || 1500 }));
+  document.getElementById("inp-max-chars")?.addEventListener("change", (e) => {
+    const raw = Number(e.target.value);
+    patchConfig({ maxChars: Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0 });
+  });
 
   document.getElementById("btn-save-gemini")?.addEventListener("click", async () => {
     const keyInput = document.getElementById("inp-gemini-key");
@@ -570,7 +599,7 @@ async function init() {
     const ctx = app.getHostContext();
     if (ctx?.theme) applyDocumentTheme(ctx.theme);
     if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
-    await refreshState(true);
+    await refreshState(true, true);
     schedulePolling();
   } catch (err) {
     showToast("连接 MCP App 失败: " + err.message, true);

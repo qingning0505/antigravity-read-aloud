@@ -199,7 +199,7 @@ const html = `<!doctype html>
   <div id="tab-settings" class="tab-panel">
     <div class="card">
       <div class="section-title">
-        <span>语音引擎（Kokoro / OneCore 零等待离线）</span>
+        <span>语音引擎（默认 Edge 神经 · 免费最自然）</span>
         <button id="btn-preview-voice" class="btn btn-sm btn-primary">${icon("volume_up", 14)}<span>试听效果</span></button>
       </div>
       <div id="engine-grid" class="engine-grid"></div>
@@ -222,7 +222,7 @@ const html = `<!doctype html>
         </div>
       </div>
       <div class="slider-group" style="margin-top:4px;">
-        <div class="slider-head"><span>音高 (Pitch · OneCore / Edge / Kokoro / SAPI)</span><span id="pitch-val" class="slider-val">+0 Hz</span></div>
+        <div class="slider-head"><span>音高 (Pitch · Edge / OneCore / SAPI)</span><span id="pitch-val" class="slider-val">+0 Hz</span></div>
         <input id="pitch-slider" type="range" min="-50" max="50" step="1" value="0" />
         <div class="presets">
           <button class="preset-btn" data-pitch-preset="-15">-15Hz 低沉</button>
@@ -237,11 +237,12 @@ const html = `<!doctype html>
       <label class="toggle-row"><span>每轮回复结束后自动朗读</span><input id="chk-auto-read" type="checkbox" checked /></label>
       <label class="toggle-row"><span>发送新消息时自动打断上一段朗读</span><input id="chk-stop-turn" type="checkbox" checked /></label>
       <label class="toggle-row"><span>自动跳过大段代码块</span><input id="chk-skip-code" type="checkbox" checked /></label>
-      <div class="toggle-row"><span>单次最大朗读字数</span><input id="inp-max-chars" type="number" min="100" max="20000" step="100" style="width:96px;" value="1500" /></div>
+      <div class="toggle-row"><span>单次最大朗读字数（0 = 不限制）</span><input id="inp-max-chars" type="number" min="0" max="50000" step="100" style="width:96px;" value="0" /></div>
     </div>
 
     <div class="card">
-      <div class="section-title"><span>官方 Gemini TTS 配置（可选）</span><span id="gemini-key-status" class="key-badge missing">未配置</span></div>
+      <div class="section-title"><span>官方 Gemini TTS 配置（可选 · 仅手动选 Gemini 时生效）</span><span id="gemini-key-status" class="key-badge missing">未配置</span></div>
+      <div style="font-size:11px;color:var(--fg2);">消耗你自己的 Google AI Studio API Key 额度（云端生成，Auto 模式不会自动扣费）。</div>
       <input id="inp-gemini-key" type="password" placeholder="粘贴 GEMINI_API_KEY（本地保存，不回传模型）" />
       <input id="inp-gemini-style" type="text" placeholder="可选风格指令，如：用温和舒缓的播音腔朗读：" />
       <div class="row-inline" style="justify-content:flex-end;">

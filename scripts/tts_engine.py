@@ -243,14 +243,17 @@ def has_sherpa_onnx() -> bool:
 
 
 def resolve_kokoro_dir(cfg: dict[str, Any]) -> Optional[Path]:
-    candidates: list[str] = []
+    candidates: list[Path] = []
     configured = str(cfg.get("kokoroModelDir") or "").strip()
     if configured:
-        candidates.append(configured)
-    candidates.extend(DEFAULT_KOKORO_CANDIDATES)
-    for c in candidates:
-        p = Path(c)
-        if (p / "model.int8.onnx").exists() or (p / "model.onnx").exists():
+        candidates.append(Path(configured))
+    candidates.extend(Path(c) for c in DEFAULT_KOKORO_CANDIDATES)
+    # Prefer full-precision FP32 (model.onnx) over INT8 anywhere in candidate list
+    for p in candidates:
+        if (p / "model.onnx").exists():
+            return p
+    for p in candidates:
+        if (p / "model.int8.onnx").exists():
             return p
     return None
 

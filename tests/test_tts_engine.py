@@ -45,6 +45,24 @@ class EnginePriorityAndDefaultsTests(unittest.TestCase):
         for cand in tts_engine.DEFAULT_KOKORO_CANDIDATES:
             self.assertTrue(cand.startswith(str(tts_engine.PLUGIN_ROOT)))
 
+    def test_resolve_kokoro_dir_prefers_fp32_over_stale_int8_config(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            int8_dir = Path(td) / "kokoro-int8-multi-lang-v1_1"
+            fp32_dir = Path(td) / "kokoro-multi-lang-v1_1"
+            int8_dir.mkdir()
+            fp32_dir.mkdir()
+            (int8_dir / "model.int8.onnx").write_bytes(b"int8")
+            (fp32_dir / "model.onnx").write_bytes(b"fp32")
+
+            cfg = dict(tts_engine.DEFAULT_CONFIG, kokoroModelDir=str(int8_dir))
+            with mock.patch.object(tts_engine, "DEFAULT_KOKORO_CANDIDATES", [str(fp32_dir), str(int8_dir)]):
+                self.assertEqual(tts_engine.resolve_kokoro_dir(cfg), fp32_dir)
+
+            # When only INT8 exists, it still resolves as fallback
+            (fp32_dir / "model.onnx").unlink()
+            with mock.patch.object(tts_engine, "DEFAULT_KOKORO_CANDIDATES", [str(fp32_dir), str(int8_dir)]):
+                self.assertEqual(tts_engine.resolve_kokoro_dir(cfg), int8_dir)
+
 
 class MarkdownCleaningAndChunkingTests(unittest.TestCase):
     def test_unlimited_max_chars_does_not_truncate_long_text(self) -> None:

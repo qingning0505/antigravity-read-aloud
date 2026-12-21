@@ -71,15 +71,26 @@ if ($DownloadKokoro -and (-not (Test-Path (Join-Path $kokoroDir "model.onnx"))))
   Remove-Item -LiteralPath $arc -Force
 }
 
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $destCfg = Join-Path $destRoot "tts_config.json"
 if (-not (Test-Path $destCfg)) {
   $cfgObj = Get-Content -LiteralPath (Join-Path $srcRoot "tts_config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
   if (Test-Path (Join-Path $kokoroDir "model.onnx")) {
     $cfgObj.kokoroModelDir = $kokoroDir
   }
-  ($cfgObj | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $destCfg -Encoding UTF8
+  [System.IO.File]::WriteAllText($destCfg, (($cfgObj | ConvertTo-Json -Depth 4) + "`n"), $utf8NoBom)
 } else {
-  Write-Host "Kept existing tts_config.json (set maxChars to 0 for unlimited read length)" -ForegroundColor Yellow
+  $cfgObj = Get-Content -LiteralPath $destCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+  $curKokoro = [string]($cfgObj.kokoroModelDir)
+  $fp32Ready = Test-Path (Join-Path $kokoroDir "model.onnx")
+  $curHasFp32 = $curKokoro -and (Test-Path (Join-Path $curKokoro "model.onnx"))
+  if ($fp32Ready -and (-not $curHasFp32) -and ($DownloadKokoro -or (-not $curKokoro) -or ($curKokoro -match "int8"))) {
+    $cfgObj | Add-Member -NotePropertyName kokoroModelDir -NotePropertyValue $kokoroDir -Force
+    [System.IO.File]::WriteAllText($destCfg, (($cfgObj | ConvertTo-Json -Depth 4) + "`n"), $utf8NoBom)
+    Write-Host "Updated tts_config.json to use FP32 Kokoro model: $kokoroDir" -ForegroundColor Green
+  } else {
+    Write-Host "Kept existing tts_config.json (set maxChars to 0 for unlimited read length)" -ForegroundColor Yellow
+  }
 }
 
 if (Get-Command python -ErrorAction SilentlyContinue) {
@@ -102,6 +113,13 @@ if (Get-Command npm -ErrorAction SilentlyContinue) {
   } finally {
     Pop-Location
   }
+}
+
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  try {
+    $scriptsDir = Join-Path $destRoot "scripts"
+    python -c "import sys; sys.path.insert(0, sys.argv[1]); import tts_engine; tts_engine.call_daemon('/shutdown', {})" $scriptsDir 2>$null | Out-Null
+  } catch {}
 }
 
 Write-Host ""

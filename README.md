@@ -4,7 +4,7 @@
 
 # Antigravity Read Aloud Studio
 
-**Multi-engine text-to-speech plugin for Google Antigravity on Windows.**
+**Native multi-engine text-to-speech plugin for Google Antigravity on Windows.**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
@@ -12,27 +12,24 @@
 
 ---
 
-## What this is and why it exists
+## What this is
 
-**What does it actually add to Antigravity?**
-It mounts a circular **Read Aloud** button beside every reply's **Copy** button, places a single speaker dropdown pill beside the composer model selector, adds a theme-aware **Read Aloud** MCP side pane, and ships an optional always-on-top desktop window. You can listen to replies automatically when a turn finishes, read any earlier turn on demand, or read clipboard text.
+**Antigravity Read Aloud Studio** gives Google Antigravity on Windows a built-in voice. Instead of reading long agent replies line by line, you can listen to each response automatically when a turn finishes, replay any earlier turn on demand, or send clipboard text to speech while you focus on code.
 
-**Why build a dedicated plugin instead of using a browser extension or raw Windows TTS?**
-Antigravity runs in Electron, so browser extensions cannot read conversation turns or hook into turn-end and new-message events. Raw Windows TTS scripts cold-start PowerShell on every sentence and read Markdown syntax verbatim, turning commit hashes, CSS variables, URLs, and code blocks into noise. This plugin keeps one warm local daemon alive, filters technical tokens before synthesis, and interrupts playback automatically when you send your next message.
+It combines six speech engines, a warm local audio daemon, and native Antigravity controls in one plugin:
 
-**Why does it default to Edge Neural instead of a local neural model?**
-Free Microsoft Edge Neural voices sound natural with zero model downloads. Local INT8 Kokoro models frequently produce quantization static on short clauses, so Kokoro is opt-in (using the cleaner FP32 weights) while a persistent WinRT Windows OneCore worker (~12 ms per warm chunk) serves as the zero-setup offline fallback.
-
-**Will it silently spend my Gemini API quota?**
-No. `auto` mode never invokes `gemini`, even when `GEMINI_API_KEY` or `GOOGLE_API_KEY` exists in your environment. Gemini TTS runs only when you select `gemini` explicitly.
-
-**Does it cut off long replies?**
-No. `maxChars` defaults to `0` (unlimited). A bounded two-chunk prefetch pipeline streams replies of any length and cancels queued work within 50 ms when you press **Stop** or <kbd>Esc</kbd>.
+| Area | What you get |
+| :--- | :--- |
+| **Hands-free turn playback** | Auto-reads replies at turn end and stops immediately when you send a new message or press <kbd>Esc</kbd>. |
+| **Speech-first Markdown cleanup** | Strips hidden role headings, commit hashes, CSS variables, URLs, and code blocks before synthesis so replies sound like spoken prose. |
+| **Native in-page controls** | Circular **Read Aloud** button sized to match every reply's **Copy** button, plus a single speaker dropdown pill next to the composer model selector. |
+| **Full studio & CLI surfaces** | Theme-aware **Read Aloud** MCP side pane for browsing past conversations, an optional always-on-top desktop window, and a PowerShell CLI. |
+| **Bilingual UI & voices** | Full `English` and `简体中文` interface (`auto`, `zh-CN`, or `en`) with curated Chinese, English, Japanese, and Korean voices. |
 
 <details>
-<summary>More details: how it filters code, hashes, parentheses, and tables</summary>
+<summary>Details: 5 independent speech skip filters</summary>
 
-Every speech filter is an independent toggle in the quick popover, **Read Aloud** side pane, floating window, and CLI:
+Every filter is an independent toggle in the in-page popover, **Read Aloud** side pane, floating window, and CLI:
 
 | Filter chip | Config key | Default | What it skips |
 | :--- | :--- | :---: | :--- |
@@ -45,6 +42,26 @@ Every speech filter is an independent toggle in the quick popover, **Read Aloud*
 Hidden accessibility headings (such as `Assistant response` and `助手回复`) are always stripped automatically.
 
 </details>
+
+---
+
+## Why it exists
+
+> **Why build a dedicated plugin instead of using a browser extension or raw Windows TTS scripts?**
+>
+> Antigravity runs inside Electron, so browser extensions cannot mount reply buttons or react to turn-end and new-message hooks. Raw Windows TTS scripts cold-start PowerShell on every sentence and read Markdown syntax verbatim, turning commit hashes, CSS variables, URLs, and code fences into noise. This plugin keeps one warm local daemon alive, cleans technical tokens before synthesis, and cancels playback the instant you submit your next prompt.
+
+> **Why default to Edge Neural instead of a local neural model like Kokoro?**
+>
+> Free Microsoft Edge Neural voices sound natural with zero model downloads. Local INT8 Kokoro models frequently produce quantization static on short clauses, so Kokoro is opt-in (downloading the cleaner FP32 weights) while a persistent WinRT Windows OneCore worker (~12 ms per warm chunk) serves as the zero-setup offline fallback.
+
+> **Will it silently spend my Gemini API quota?**
+>
+> No. `auto` mode never invokes `gemini`, even when `GEMINI_API_KEY` or `GOOGLE_API_KEY` exists in your environment. Gemini TTS runs only when you select `gemini` explicitly.
+
+> **Does it cut off long replies or keep burning CPU after I click Stop?**
+>
+> Neither. `maxChars` defaults to `0` (unlimited), and a bounded two-chunk prefetch pipeline streams replies of any length while cancelling queued work within 50 ms when you press **Stop** or <kbd>Esc</kbd>.
 
 ---
 
@@ -61,7 +78,7 @@ cd antigravity-read-aloud
 Restart or refresh Antigravity (or toggle **Read Aloud Studio** off and on in **Plugins**). After reload:
 
 - Click the circular speaker button beside any reply's **Copy** button to read or stop that reply.
-- Click the speaker dropdown pill next to the composer model selector to switch engines, voices, filters, speed, pitch, or language (`English` and `简体中文`). Click outside or press <kbd>Esc</kbd> to dismiss.
+- Click the speaker dropdown pill next to the composer model selector to switch engines, voices, filters, speed, pitch, or language. Click outside or press <kbd>Esc</kbd> to dismiss.
 - Open **Read Aloud** from the side pane **+** menu or left sidebar for the full conversation player and Gemini key settings.
 
 > [!NOTE]

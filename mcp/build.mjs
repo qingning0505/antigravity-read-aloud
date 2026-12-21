@@ -20,7 +20,7 @@ const jsCode = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 
 const MS = {
   graphic_eq: "M280-240v-480h80v480h-80Zm160 160v-800h80v800h-80ZM120-400v-160h80v160h-80Zm480 160v-480h80v480h-80Zm160-160v-160h80v160h-80Z",
-  play_arrow: "M320-200v-560l440 280-440 280Zm80-280Zm0 134 210-134-210-134v268Z",
+  play_circle: "m380-300 280-180-280-180v360ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
   content_paste: "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h167q11-35 43-57.5t70-22.5q40 0 71.5 22.5T594-840h166q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560h-80v120H280v-120h-80v560Zm280-560q17 0 28.5-11.5T520-800q0-17-11.5-28.5T480-840q-17 0-28.5 11.5T440-800q0 17 11.5 28.5T480-760Z",
   stop_circle: "M320-320h320v-320H320v320ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
   open_in_new: "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z",
@@ -223,7 +223,7 @@ const html = `<!doctype html>
       <span id="status-badge" class="status-pill"><span class="dot"></span><span></span></span>
     </div>
     <div class="icon-row">
-      <button id="btn-play-latest" class="icon-btn" data-i18n-tip="playLatest">${icon("play_arrow")}</button>
+      <button id="btn-play-latest" class="icon-btn" data-i18n-tip="playLatest">${icon("play_circle")}</button>
       <button id="btn-play-clip" class="icon-btn" data-i18n-tip="playClipboard">${icon("content_paste")}</button>
       <button id="btn-stop-top" class="icon-btn" data-i18n-tip="stop">${icon("stop_circle")}</button>
       <button id="btn-desktop-gui" class="icon-btn" data-i18n-tip="floatingWindow">${icon("open_in_new")}</button>
@@ -319,7 +319,7 @@ const html = `<!doctype html>
     <div class="section">
       <textarea id="custom-text" rows="8" data-i18n-placeholder="customPh"></textarea>
       <div class="row-inline">
-        <button id="btn-speak-custom" class="btn btn-primary">${icon("play_arrow", 15)}<span data-i18n="speakText">Speak</span></button>
+        <button id="btn-speak-custom" class="btn btn-primary">${icon("play_circle", 15)}<span data-i18n="speakText">Speak</span></button>
         <button id="btn-speak-clip-tab" class="btn">${icon("content_paste", 15)}<span data-i18n="clipboard">Clipboard</span></button>
         <button id="btn-stop-custom" class="btn">${icon("stop_circle", 15)}<span data-i18n="stop">Stop</span></button>
       </div>

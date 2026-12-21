@@ -22,7 +22,6 @@
       playLatest: "朗读最新回复",
       playClipboard: "朗读剪贴板",
       floatingWindow: "独立悬浮窗",
-      close: "关闭",
       engine: "引擎",
       voice: "音色",
       googleLang: "语言",
@@ -55,7 +54,6 @@
       playLatest: "Read latest reply",
       playClipboard: "Read clipboard",
       floatingWindow: "Floating window",
-      close: "Close",
       engine: "Engine",
       voice: "Voice",
       googleLang: "Language",
@@ -97,16 +95,14 @@
       "M560-131v-82q90-26 145-100t55-168q0-94-55-168T560-749v-82q124 28 202 125.5T840-481q0 127-78 224.5T560-131ZM120-360v-240h160l200-200v640L280-360H120Zm440 40v-322q47 22 73.5 66t26.5 96q0 51-26.5 94.5T560-320ZM400-606l-86 86H200v80h114l86 86v-252Z",
     stop_circle:
       "M320-320h320v-320H320v320ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
-    play_arrow:
-      "M320-200v-560l440 280-440 280Zm80-280Zm0 134 210-134-210-134v268Z",
+    play_circle:
+      "m380-300 280-180-280-180v360ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
     graphic_eq:
       "M280-240v-480h80v480h-80Zm160 160v-800h80v800h-80ZM120-400v-160h80v160h-80Zm480 160v-480h80v480h-80Zm160-160v-160h80v160h-80Z",
     content_paste:
       "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h167q11-35 43-57.5t70-22.5q40 0 71.5 22.5T594-840h166q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560h-80v120H280v-120h-80v560Zm280-560q17 0 28.5-11.5T520-800q0-17-11.5-28.5T480-840q-17 0-28.5 11.5T440-800q0 17 11.5 28.5T480-760Z",
     open_in_new:
       "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z",
-    close:
-      "m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z",
     chevron_down:
       "M480-344 240-584l56-56 184 184 184-184 56 56-240 240Z",
   };
@@ -989,11 +985,10 @@
       });
       return b;
     };
-    actions.appendChild(mkIconAct("play_arrow", "playLatest", "", () => void runAction("latest")));
+    actions.appendChild(mkIconAct("play_circle", "playLatest", "", () => void runAction("latest")));
     actions.appendChild(mkIconAct("content_paste", "playClipboard", "", () => void runAction("clipboard")));
     actions.appendChild(mkIconAct("stop_circle", "stopReading", state.playing ? "ra-danger-on" : "", () => void runAction("stop")));
     actions.appendChild(mkIconAct("open_in_new", "floatingWindow", "", () => void runAction("openGui")));
-    actions.appendChild(mkIconAct("close", "close", "", closePopover));
 
     head.append(brand, actions);
     popoverEl.appendChild(head);

@@ -149,7 +149,7 @@ const PITCH_ENGINES = new Set(["edge", "onecore", "sapi"]);
 
 const MS_PATHS = {
   stop_circle: "M320-320h320v-320H320v320ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
-  play_arrow: "M320-200v-560l440 280-440 280Zm80-280Zm0 134 210-134-210-134v268Z",
+  play_circle: "m380-300 280-180-280-180v360ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
 };
 
 function makeIconSvg(name, size = 15) {
@@ -162,7 +162,7 @@ function makeIconSvg(name, size = 15) {
   svg.setAttribute("fill", "currentColor");
   svg.setAttribute("aria-hidden", "true");
   const p = document.createElementNS(ns, "path");
-  p.setAttribute("d", MS_PATHS[name] || MS_PATHS.play_arrow);
+  p.setAttribute("d", MS_PATHS[name] || MS_PATHS.play_circle);
   svg.appendChild(p);
   return svg;
 }
@@ -385,7 +385,7 @@ function syncReplyPlayingState() {
     if (btn.dataset.action !== wanted) {
       btn.dataset.action = wanted;
       btn.className = "btn btn-sm " + (isThis ? "btn-danger" : "btn-primary");
-      btn.replaceChildren(makeIconSvg(isThis ? "stop_circle" : "play_arrow", 14));
+      btn.replaceChildren(makeIconSvg(isThis ? "stop_circle" : "play_circle", 14));
       const lbl = document.createElement("span");
       lbl.textContent = isThis ? t("stop") : t("read");
       btn.appendChild(lbl);
@@ -450,7 +450,7 @@ function renderRepliesTab() {
     actBtn.className = "btn btn-sm " + (isThis ? "btn-danger" : "btn-primary");
     actBtn.dataset.action = isThis ? "stop-reply" : "play-reply";
     actBtn.dataset.step = String(r.stepIndex);
-    actBtn.appendChild(makeIconSvg(isThis ? "stop_circle" : "play_arrow", 14));
+    actBtn.appendChild(makeIconSvg(isThis ? "stop_circle" : "play_circle", 14));
     const lbl = document.createElement("span");
     lbl.textContent = isThis ? t("stop") : t("read");
     actBtn.appendChild(lbl);

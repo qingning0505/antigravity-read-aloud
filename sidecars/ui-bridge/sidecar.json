@@ -1,0 +1,10 @@
+{
+  "command": "node",
+  "args": [
+    "main.mjs"
+  ],
+  "restart_policy": "always",
+  "display_name": "Read Aloud UI Bridge",
+  "description": "Injects native Google Symbols Read Aloud buttons beside every reply's Copy button and in the composer toolbar, backed by a warm multi-engine local TTS daemon.",
+  "has_web_ui": false
+}

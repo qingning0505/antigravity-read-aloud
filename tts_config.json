@@ -3,6 +3,9 @@
     "stopOnNewTurn":  true,
     "engine":  "auto",
     "fallbackOnError":  true,
+    "kokoroModelDir":  "",
+    "kokoroVoice":  "45",
+    "onecoreVoice":  "Microsoft Yaoyao",
     "edgeVoice":  "zh-CN-XiaoxiaoNeural",
     "geminiApiKey":  "",
     "geminiModels":  [
@@ -13,7 +16,7 @@
     "geminiStylePrompt":  "",
     "googleLang":  "auto",
     "sapiVoice":  "",
-    "speed":  1.0,
+    "speed":  1.05,
     "pitch":  0,
     "skipCodeBlocks":  true,
     "maxChars":  1500,

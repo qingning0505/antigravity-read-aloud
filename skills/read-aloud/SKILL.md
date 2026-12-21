@@ -1,13 +1,13 @@
 ---
 name: read-aloud
 description: >-
-  Control the Read Aloud Studio plugin (Microsoft Edge Neural TTS, official
-  Gemini Studio TTS, zero-key Google voice, and offline Windows SAPI): open the
-  native Antigravity Side Pane GUI or floating desktop window, speak replies or
-  files or clipboard aloud, stop playback immediately, toggle auto-read, switch
-  engines/voices, and adjust speed and pitch. Use when the user says "朗读",
+  Control the Read Aloud Studio plugin (Kokoro INT8 local neural TTS, instant
+  Windows OneCore, Microsoft Edge Neural, official Gemini Studio TTS, zero-key
+  Google voice, and Windows SAPI): open the native Antigravity Side Pane GUI or
+  floating desktop window, toggle auto-read, switch engines/voices, adjust speed
+  and pitch, or speak text/files/clipboard aloud. Use when the user says "朗读",
   "读一下", "念出来", "停止朗读", "静音", "关闭自动朗读", "打开朗读面板",
-  "打开悬浮窗", "切换 Edge 语音", "切换 Gemini 语音", "换音色", "调语速",
+  "打开悬浮窗", "切换 Kokoro", "切换 OneCore", "切换 Edge", "换音色", "调语速",
   "调音高", or asks to configure TTS.
 ---
 
@@ -15,18 +15,20 @@ description: >-
 
 Plugin root: `%USERPROFILE%\.gemini\config\plugins\read-aloud` (`~/.gemini/config/plugins/read-aloud`).
 
-## Native GUI Options
+## Native UI Entrypoints
 
-1. **Antigravity Side Pane / Sidebar MCP App**:
-   Call the MCP tool `open_read_aloud_studio` (from server `read-aloud_read-aloud-studio`) to open the native **Read Aloud** panel in Antigravity's side pane. Users can also open it anytime from the side pane `+` menu or left sidebar.
-2. **Standalone Floating Desktop Window**:
+1. **In-App Reply & Composer Buttons (Sidecar UI Bridge)**:
+   Automatically adds a Google Symbols `volume_up` button right beside every reply's Copy button, plus `volume_up` / `tune` quick studio controls in the composer toolbar row underneath the input box.
+2. **Antigravity Side Pane / Sidebar MCP App**:
+   Call MCP tool `open_read_aloud_studio` (server `read-aloud_read-aloud-studio`) or open **Read Aloud** from the side pane `+` menu / left sidebar.
+3. **Standalone Floating Desktop Window**:
    ```powershell
    python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" gui
    ```
 
 ## Quick CLI Commands
 
-- **Status / Active engine**:
+- **Status / Active engine / Warm daemon**:
   ```powershell
   python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" status
   ```
@@ -41,16 +43,15 @@ Plugin root: `%USERPROFILE%\.gemini\config\plugins\read-aloud` (`~/.gemini/confi
   python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" clipboard
   python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" reply
   ```
-- **Configure engine, voice, speed (`0.5`–`2.0`), pitch (`-50`–`+50` Hz), or toggles**:
+- **Switch engine (`auto` / `kokoro` / `onecore` / `edge` / `gemini` / `google` / `sapi`), voice, speed (`0.5`–`2.0`), pitch (`-50`–`+50` Hz)**:
   ```powershell
-  python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --engine edge --edge-voice zh-CN-XiaoxiaoNeural --speed 1.15 --pitch 5
-  python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --engine sapi --speed 1.1 --pitch -5
-  python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --engine gemini --gemini-api-key "<KEY>" --gemini-voice Kore
+  python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --engine kokoro --kokoro-voice 45 --speed 1.05
+  python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --engine onecore --onecore-voice "Microsoft Yaoyao" --speed 1.1 --pitch 5
+  python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --engine edge --edge-voice zh-CN-XiaoxiaoNeural --speed 1.1 --pitch 0
   python "$env:USERPROFILE\.gemini\config\plugins\read-aloud\scripts\speak.py" config --auto-read off
   ```
 
 ## Guidelines
 
 - Never echo raw API keys back in chat replies.
-- When the user asks to stop reading, run `speak.py stop` immediately and reply briefly (auto-read pauses for 8 seconds after manual actions).
-- Direct plugin enable/disable links to `[Read Aloud Studio](customization://read-aloud)`.
+- Direct plugin management links to `[Read Aloud Studio](customization://read-aloud)`.

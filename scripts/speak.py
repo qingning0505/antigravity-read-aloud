@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-CLI & JSON bridge for the Antigravity Read Aloud plugin.
-Used by users, the Read Aloud Skill, the MCP App server, and the standalone Desktop GUI.
+CLI & JSON bridge for Antigravity Read Aloud Studio (v2.0).
+Supports 6 engines: kokoro, onecore, edge, gemini, google, sapi (+ auto).
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tts_engine  # noqa: E402
+
+ENGINES = ["auto", "kokoro", "onecore", "edge", "gemini", "google", "sapi"]
 
 
 def _print_json(data: dict) -> None:
@@ -40,55 +42,57 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Antigravity Read Aloud CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_speak = sub.add_parser("speak", help="Speak text aloud")
+    p_speak = sub.add_parser("speak")
     p_speak.add_argument("text", nargs="*")
     p_speak.add_argument("--wait", action="store_true")
     p_speak.add_argument("--raw", action="store_true")
-    p_speak.add_argument("--engine", choices=["auto", "edge", "gemini", "google", "sapi"], default=None)
+    p_speak.add_argument("--engine", choices=ENGINES, default=None)
     p_speak.add_argument("--voice", type=str, default=None)
     p_speak.add_argument("--speed", type=float, default=None)
     p_speak.add_argument("--pitch", type=int, default=None)
 
-    p_file = sub.add_parser("file", help="Speak a file")
+    p_file = sub.add_parser("file")
     p_file.add_argument("path", type=str)
     p_file.add_argument("--wait", action="store_true")
-    p_file.add_argument("--engine", choices=["auto", "edge", "gemini", "google", "sapi"], default=None)
+    p_file.add_argument("--engine", choices=ENGINES, default=None)
     p_file.add_argument("--voice", type=str, default=None)
     p_file.add_argument("--speed", type=float, default=None)
     p_file.add_argument("--pitch", type=int, default=None)
 
-    p_clip = sub.add_parser("clipboard", help="Speak clipboard text")
-    p_clip.add_argument("--engine", choices=["auto", "edge", "gemini", "google", "sapi"], default=None)
+    p_clip = sub.add_parser("clipboard")
+    p_clip.add_argument("--engine", choices=ENGINES, default=None)
     p_clip.add_argument("--voice", type=str, default=None)
     p_clip.add_argument("--speed", type=float, default=None)
     p_clip.add_argument("--pitch", type=int, default=None)
 
-    p_reply = sub.add_parser("reply", help="Speak a specific reply from a conversation")
+    p_reply = sub.add_parser("reply")
     p_reply.add_argument("--conv-id", type=str, default="")
     p_reply.add_argument("--step-index", type=int, default=-1)
-    p_reply.add_argument("--engine", choices=["auto", "edge", "gemini", "google", "sapi"], default=None)
+    p_reply.add_argument("--engine", choices=ENGINES, default=None)
     p_reply.add_argument("--voice", type=str, default=None)
     p_reply.add_argument("--speed", type=float, default=None)
     p_reply.add_argument("--pitch", type=int, default=None)
 
-    sub.add_parser("stop", help="Stop current playback immediately")
-    sub.add_parser("status", help="Show config and active engine")
-    sub.add_parser("voices", help="List available voices for all engines")
-    sub.add_parser("gui", help="Launch the standalone desktop floating GUI")
+    sub.add_parser("stop")
+    sub.add_parser("status")
+    sub.add_parser("voices")
+    sub.add_parser("gui")
 
-    p_state = sub.add_parser("state", help="Full JSON state for MCP App / GUI")
+    p_state = sub.add_parser("state")
     p_state.add_argument("--conv-id", type=str, default="")
     p_state.add_argument("--include-voices", action="store_true")
 
-    p_cfg = sub.add_parser("config", help="Update plugin settings")
-    p_cfg.add_argument("--json-stdin", action="store_true", help="Read JSON patch from stdin")
+    p_cfg = sub.add_parser("config")
+    p_cfg.add_argument("--json-stdin", action="store_true")
     p_cfg.add_argument("--auto-read", choices=["on", "off"], default=None)
     p_cfg.add_argument("--stop-on-new-turn", choices=["on", "off"], default=None)
-    p_cfg.add_argument("--engine", choices=["auto", "edge", "gemini", "google", "sapi"], default=None)
+    p_cfg.add_argument("--engine", choices=ENGINES, default=None)
+    p_cfg.add_argument("--kokoro-voice", type=str, default=None)
+    p_cfg.add_argument("--onecore-voice", type=str, default=None)
     p_cfg.add_argument("--edge-voice", type=str, default=None)
     p_cfg.add_argument("--gemini-voice", type=str, default=None)
     p_cfg.add_argument("--sapi-voice", type=str, default=None)
-    p_cfg.add_argument("--voice", type=str, default=None, help="Shortcut for active engine voice")
+    p_cfg.add_argument("--voice", type=str, default=None)
     p_cfg.add_argument("--speed", type=float, default=None)
     p_cfg.add_argument("--pitch", type=int, default=None)
     p_cfg.add_argument("--max-chars", type=int, default=None)
@@ -124,8 +128,12 @@ def main() -> int:
         return 0
 
     if args.cmd == "voices":
+        cfg = tts_engine.load_config()
         _print_json({
+            "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "edgeAvailable": tts_engine.has_edge_tts(),
+            "kokoroVoices": tts_engine.KOKORO_VOICES,
+            "onecoreVoices": tts_engine.list_onecore_voices(),
             "edgeVoices": tts_engine.EDGE_VOICES,
             "geminiVoices": tts_engine.GEMINI_PREBUILT_VOICES,
             "googleLangs": tts_engine.GOOGLE_LANGS,
@@ -137,6 +145,8 @@ def main() -> int:
         cfg = tts_engine.load_config()
         _print_json({
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
+            "daemonAlive": bool(tts_engine.get_daemon_info()),
+            "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "edgeAvailable": tts_engine.has_edge_tts(),
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
             "playback": tts_engine.get_playback_status(),
@@ -150,7 +160,6 @@ def main() -> int:
         convs = tts_engine.list_conversations(limit=15)
         target_conv = args.conv_id or (convs[0]["id"] if convs else "")
         replies_data = tts_engine.get_conversation_replies(target_conv, limit=30)
-        # Strip full rawContent from list payload to stay compact (< 100 KB)
         compact_replies = [
             {
                 "turn": r["turn"],
@@ -164,6 +173,8 @@ def main() -> int:
         ]
         out = {
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
+            "daemonAlive": bool(tts_engine.get_daemon_info()),
+            "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "edgeAvailable": tts_engine.has_edge_tts(),
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
             "playback": tts_engine.get_playback_status(),
@@ -174,6 +185,8 @@ def main() -> int:
         }
         if args.include_voices:
             out["voices"] = {
+                "kokoro": tts_engine.KOKORO_VOICES,
+                "onecore": tts_engine.list_onecore_voices(),
                 "edge": tts_engine.EDGE_VOICES,
                 "gemini": tts_engine.GEMINI_PREBUILT_VOICES,
                 "google": tts_engine.GOOGLE_LANGS,
@@ -188,6 +201,7 @@ def main() -> int:
             patch = json.loads(sys.stdin.read() or "{}")
             allowed = {
                 "autoRead", "stopOnNewTurn", "engine", "fallbackOnError",
+                "kokoroModelDir", "kokoroVoice", "onecoreVoice",
                 "edgeVoice", "geminiApiKey", "geminiModels", "geminiVoice",
                 "geminiStylePrompt", "googleLang", "sapiVoice", "speed",
                 "pitch", "skipCodeBlocks", "maxChars", "minChars",
@@ -212,6 +226,10 @@ def main() -> int:
                 cfg["stopOnNewTurn"] = (args.stop_on_new_turn == "on")
             if args.engine is not None:
                 cfg["engine"] = args.engine
+            if args.kokoro_voice is not None:
+                cfg["kokoroVoice"] = args.kokoro_voice
+            if args.onecore_voice is not None:
+                cfg["onecoreVoice"] = args.onecore_voice
             if args.edge_voice is not None:
                 cfg["edgeVoice"] = args.edge_voice
             if args.gemini_voice is not None:
@@ -220,12 +238,15 @@ def main() -> int:
                 cfg["sapiVoice"] = args.sapi_voice
             if args.voice is not None:
                 eff = tts_engine.get_effective_engine(cfg)
-                if eff == "edge":
-                    cfg["edgeVoice"] = args.voice
-                elif eff == "sapi":
-                    cfg["sapiVoice"] = args.voice
-                else:
-                    cfg["geminiVoice"] = args.voice
+                key_map = {
+                    "kokoro": "kokoroVoice",
+                    "onecore": "onecoreVoice",
+                    "edge": "edgeVoice",
+                    "gemini": "geminiVoice",
+                    "sapi": "sapiVoice",
+                    "google": "googleLang",
+                }
+                cfg[key_map.get(eff, "edgeVoice")] = args.voice
             if args.speed is not None:
                 cfg["speed"] = max(0.5, min(2.0, float(args.speed)))
             if args.pitch is not None:
@@ -251,6 +272,7 @@ def main() -> int:
         _print_json({
             "ok": True,
             "effectiveEngine": tts_engine.get_effective_engine(cfg),
+            "kokoroAvailable": tts_engine.has_kokoro_model(cfg),
             "geminiApiKeyConfigured": bool(tts_engine.get_gemini_api_key(cfg)),
             "config": _safe_config(cfg),
         })

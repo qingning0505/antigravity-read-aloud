@@ -3,6 +3,9 @@
 tts_config.local.json
 *.log
 
+# Local neural TTS models (downloaded by install.ps1 / user)
+models/
+
 # Python caches
 __pycache__/
 *.py[cod]

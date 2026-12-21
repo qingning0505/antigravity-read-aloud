@@ -1,12 +1,12 @@
 {
   "name": "read-aloud",
-  "displayName": "Read Aloud Studio (Edge / Gemini / Google / SAPI)",
-  "description": "Multi-engine read-aloud plugin for Antigravity with a native Side Pane MCP App GUI and floating desktop bar. Supports Microsoft Edge Neural TTS, official Gemini Studio TTS, zero-key Google voice, and offline Windows SAPI, with live speed/pitch sliders, per-reply play buttons, and auto-read hooks.",
-  "version": "1.1.0",
+  "displayName": "Read Aloud Studio (Kokoro / OneCore / Edge / Gemini)",
+  "description": "Zero-wait multi-engine Read Aloud plugin for Antigravity with native Google Symbols reply & composer buttons, MCP App Side Pane, and floating desktop GUI. Supports local Kokoro INT8 neural TTS, instant Windows OneCore, Edge Neural, Gemini Studio, Google Zero-Key, and SAPI.",
+  "version": "2.0.0",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "打开 Read Aloud 语音控制台面板",
-    "切换为微软 Edge 神经语音（晓晓）并把语速调到 1.15",
+    "切换为 Kokoro 本地神经语音或 OneCore 极速离线语音",
     "停止当前朗读"
   ]
 }

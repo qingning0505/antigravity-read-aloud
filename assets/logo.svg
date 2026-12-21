@@ -1,13 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="g-bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#4285F4"/>
-      <stop offset="50%" stop-color="#8E6CFF"/>
+      <stop offset="55%" stop-color="#6B7CFF"/>
       <stop offset="100%" stop-color="#34A853"/>
     </linearGradient>
   </defs>
-  <rect x="12" y="12" width="104" height="104" rx="26" fill="url(#g)"/>
-  <path d="M35 53h15l20-16v54L50 75H35a5 5 0 0 1-5-5V58a5 5 0 0 1 5-5z" fill="#FFFFFF"/>
-  <path d="M81 51a18 18 0 0 1 0 26" fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round"/>
-  <path d="M91 41a32 32 0 0 1 0 46" fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round" opacity="0.88"/>
+  <rect x="12" y="12" width="104" height="104" rx="26" fill="url(#g-bg)"/>
+  <!-- Official Google Material Symbols: volume_up (960 grid scaled into 128x128 with margin) -->
+  <g transform="translate(24, 104) scale(0.083333)">
+    <path fill="#FFFFFF" d="M560-131v-82q90-26 145-100t55-168q0-94-55-168T560-749v-82q124 28 202 125.5T840-481q0 127-78 224.5T560-131ZM120-360v-240h160l200-200v640L280-360H120Zm440 40v-322q47 22 73.5 66t26.5 96q0 51-26.5 94.5T560-320ZM400-606l-86 86H200v80h114l86 86v-252Z"/>
+  </g>
 </svg>

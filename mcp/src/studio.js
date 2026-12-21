@@ -4,10 +4,34 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Read Aloud Studio", version: "1.1.0" }, {});
+const app = new App({ name: "Read Aloud Studio", version: "2.0.0" }, {});
+
+// Official Google Material Symbols SVG paths (viewBox="0 -960 960 960")
+const MS_PATHS = {
+  volume_up: "M560-131v-82q90-26 145-100t55-168q0-94-55-168T560-749v-82q124 28 202 125.5T840-481q0 127-78 224.5T560-131ZM120-360v-240h160l200-200v640L280-360H120Zm440 40v-322q47 22 73.5 66t26.5 96q0 51-26.5 94.5T560-320ZM400-606l-86 86H200v80h114l86 86v-252Z",
+  stop_circle: "M320-320h320v-320H320v320ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Z",
+  play_arrow: "M320-200v-560l440 280-440 280Zm80-280Zm0 134 210-134-210-134v268Z",
+  graphic_eq: "M280-240v-480h80v480h-80Zm160 160v-800h80v800h-80ZM120-400v-160h80v160h-80Zm480 160v-480h80v480h-80Zm160-160v-160h80v160h-80Z",
+};
+
+function makeIconSvg(name, size = 16) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 -960 960 960");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.flexShrink = "0";
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", MS_PATHS[name] || MS_PATHS.volume_up);
+  svg.appendChild(path);
+  return svg;
+}
 
 const state = {
-  effectiveEngine: "edge",
+  effectiveEngine: "kokoro",
+  kokoroAvailable: true,
   edgeAvailable: true,
   geminiApiKeyConfigured: false,
   playback: { playing: false },
@@ -15,31 +39,34 @@ const state = {
     autoRead: true,
     stopOnNewTurn: true,
     engine: "auto",
+    kokoroVoice: "45",
+    onecoreVoice: "Microsoft Yaoyao",
     edgeVoice: "zh-CN-XiaoxiaoNeural",
     geminiVoice: "Kore",
     geminiModels: ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"],
     geminiStylePrompt: "",
     googleLang: "auto",
     sapiVoice: "",
-    speed: 1.0,
+    speed: 1.05,
     pitch: 0,
     skipCodeBlocks: true,
     maxChars: 1500,
   },
-  voices: { edge: [], gemini: [], google: [], sapi: [] },
+  voices: { kokoro: [], onecore: [], edge: [], gemini: [], google: [], sapi: [] },
   conversations: [],
   activeConversationId: "",
   replies: [],
   activeTab: "replies",
-  toast: "",
 };
 
 const ENGINE_META = [
-  { id: "auto", name: "Auto 智能", desc: "有 Gemini Key 用 Gemini，否则 Edge → Google → SAPI" },
-  { id: "edge", name: "Edge 神经语音", desc: "微软神经语音 · 免费免Key · 原生语速/音高" },
+  { id: "auto", name: "Auto 智能", desc: "Gemini(有Key) → Kokoro本地 → OneCore → Edge" },
+  { id: "kokoro", name: "Kokoro 本地神经", desc: "离线免费 · 103种中英双语神经音色 · 无网络延迟" },
+  { id: "onecore", name: "OneCore 零等待", desc: "58ms即点即响 · 微软瑶瑶/康康离线 · 原生音高" },
+  { id: "edge", name: "Edge 神经语音", desc: "微软晓晓/云希 · 极自然 · 原生SSML语速/音高" },
   { id: "gemini", name: "Gemini Studio", desc: "官方 Gemini 3.8/2.5 TTS · 30种演播室音色" },
-  { id: "google", name: "Google 免Key", desc: "Google 语音 · 零依赖开箱即用" },
-  { id: "sapi", name: "Windows SAPI", desc: "系统自带离线语音 · 断网可用 · 支持音高" },
+  { id: "google", name: "Google 免Key", desc: "Google 语音 · 零依赖自动识别中英日" },
+  { id: "sapi", name: "Windows SAPI", desc: "传统系统离线语音 · 支持 SSML 音高" },
 ];
 
 let toastTimer = null;
@@ -52,26 +79,15 @@ function showToast(msg, isError = false) {
   el.textContent = msg;
   el.className = "toast show" + (isError ? " error" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.className = "toast";
-  }, 2600);
-}
-
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 2600);
 }
 
 function mergeState(payload) {
   if (!payload || typeof payload !== "object") return;
   if (payload.effectiveEngine) state.effectiveEngine = payload.effectiveEngine;
+  if (typeof payload.kokoroAvailable === "boolean") state.kokoroAvailable = payload.kokoroAvailable;
   if (typeof payload.edgeAvailable === "boolean") state.edgeAvailable = payload.edgeAvailable;
-  if (typeof payload.geminiApiKeyConfigured === "boolean") {
-    state.geminiApiKeyConfigured = payload.geminiApiKeyConfigured;
-  }
+  if (typeof payload.geminiApiKeyConfigured === "boolean") state.geminiApiKeyConfigured = payload.geminiApiKeyConfigured;
   if (payload.playback) state.playback = payload.playback;
   if (payload.config) state.config = { ...state.config, ...payload.config };
   if (payload.voices) state.voices = { ...state.voices, ...payload.voices };
@@ -101,9 +117,7 @@ async function refreshState(includeVoices = false) {
     renderHeader();
     renderRepliesTab();
     if (includeVoices) renderSettingsTab();
-  } catch (err) {
-    // Quietly ignore transient poll errors
-  }
+  } catch {}
 }
 
 async function patchConfig(patch, silent = false) {
@@ -123,14 +137,12 @@ async function patchConfig(patch, silent = false) {
 function debouncedPatch(patch) {
   state.config = { ...state.config, ...patch };
   clearTimeout(saveDebounce);
-  saveDebounce = setTimeout(() => {
-    patchConfig(patch, true);
-  }, 220);
+  saveDebounce = setTimeout(() => { patchConfig(patch, true); }, 220);
 }
 
 function schedulePolling() {
   clearTimeout(pollTimer);
-  const interval = state.playback?.playing ? 1500 : 5000;
+  const interval = state.playback?.playing ? 1400 : 5000;
   pollTimer = setTimeout(async () => {
     await refreshState(false);
     schedulePolling();
@@ -143,20 +155,23 @@ function renderHeader() {
   const autoDot = document.getElementById("auto-indicator");
 
   if (badge) {
+    badge.replaceChildren();
+    const dot = document.createElement("span");
+    const txt = document.createElement("span");
     if (state.playback?.playing) {
       const eng = state.playback.engine || state.effectiveEngine;
       const v = state.playback.voice ? ` · ${state.playback.voice}` : "";
       badge.className = "status-badge playing";
-      badge.innerHTML = `<span class="pulse-dot"></span><span>朗读中 (${escapeHtml(eng + v)})</span>`;
+      dot.className = "pulse-dot";
+      txt.textContent = `朗读中 (${eng + v})`;
     } else {
       badge.className = "status-badge idle";
-      badge.innerHTML = `<span class="idle-dot"></span><span>就绪 · ${escapeHtml(state.effectiveEngine)}</span>`;
+      dot.className = "idle-dot";
+      txt.textContent = `就绪 · ${state.effectiveEngine}`;
     }
+    badge.append(dot, txt);
   }
-  if (stopBtn) {
-    stopBtn.disabled = false;
-    stopBtn.classList.toggle("danger-active", !!state.playback?.playing);
-  }
+  if (stopBtn) stopBtn.classList.toggle("danger-active", !!state.playback?.playing);
   if (autoDot) {
     autoDot.textContent = state.config.autoRead ? "自动朗读: 开" : "自动朗读: 关";
     autoDot.className = "chip-btn " + (state.config.autoRead ? "chip-on" : "chip-off");
@@ -177,75 +192,116 @@ function renderRepliesTab() {
   const listEl = document.getElementById("replies-list");
   if (!convSelect || !listEl) return;
 
+  convSelect.replaceChildren();
   if (state.conversations.length > 0) {
-    const prevVal = state.activeConversationId;
-    convSelect.innerHTML = state.conversations
-      .map(
-        (c) =>
-          `<option value="${escapeHtml(c.id)}" ${c.id === prevVal ? "selected" : ""}>[${escapeHtml(c.updatedAt)}] ${escapeHtml(c.title)} (${c.replyCount}条)</option>`,
-      )
-      .join("");
+    for (const c of state.conversations) {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = `[${c.updatedAt}] ${c.title} (${c.replyCount}条)`;
+      if (c.id === state.activeConversationId) opt.selected = true;
+      convSelect.appendChild(opt);
+    }
   } else {
-    convSelect.innerHTML = `<option value="">暂无对话记录</option>`;
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "暂无对话记录";
+    convSelect.appendChild(opt);
   }
 
+  listEl.replaceChildren();
   if (!state.replies || state.replies.length === 0) {
-    listEl.innerHTML = `<div class="empty-box">当前对话还没有助手回复，发送消息后会自动显示在这里。</div>`;
+    const empty = document.createElement("div");
+    empty.className = "empty-box";
+    empty.textContent = "当前对话还没有助手回复，发送消息后会自动显示在这里。";
+    listEl.appendChild(empty);
     return;
   }
 
   const playingConv = state.playback?.playing ? state.playback.convId : "";
   const playingStep = state.playback?.playing ? Number(state.playback.stepIndex) : -999;
 
-  listEl.innerHTML = state.replies
-    .map((r) => {
-      const isThisPlaying =
-        playingConv === state.activeConversationId && playingStep === Number(r.stepIndex);
-      return `
-        <div class="reply-card ${isThisPlaying ? "is-playing" : ""}">
-          <div class="reply-head">
-            <div class="reply-meta">
-              <span class="turn-pill">#${r.turn}</span>
-              <span class="meta-time">${escapeHtml(r.time || "")}</span>
-              <span class="meta-chars">${r.charCount} 字</span>
-            </div>
-            <div class="reply-actions">
-              ${
-                isThisPlaying
-                  ? `<button class="btn btn-sm btn-danger" data-action="stop-reply">⏹ 停止</button>`
-                  : `<button class="btn btn-sm btn-primary" data-action="play-reply" data-step="${r.stepIndex}">▶ 朗读</button>`
-              }
-            </div>
-          </div>
-          ${r.prompt ? `<div class="reply-prompt">问：${escapeHtml(r.prompt)}</div>` : ""}
-          <div class="reply-preview">${escapeHtml(r.preview)}</div>
-        </div>
-      `;
-    })
-    .join("");
+  for (const r of state.replies) {
+    const isThisPlaying = playingConv === state.activeConversationId && playingStep === Number(r.stepIndex);
+    const card = document.createElement("div");
+    card.className = "reply-card" + (isThisPlaying ? " is-playing" : "");
+
+    const head = document.createElement("div");
+    head.className = "reply-head";
+    const meta = document.createElement("div");
+    meta.className = "reply-meta";
+    const pill = document.createElement("span");
+    pill.className = "turn-pill";
+    pill.textContent = `#${r.turn}`;
+    const tEl = document.createElement("span");
+    tEl.textContent = r.time || "";
+    const cEl = document.createElement("span");
+    cEl.textContent = `${r.charCount} 字`;
+    meta.append(pill, tEl, cEl);
+
+    const actBtn = document.createElement("button");
+    actBtn.type = "button";
+    actBtn.className = "btn btn-sm " + (isThisPlaying ? "btn-danger" : "btn-primary");
+    actBtn.dataset.action = isThisPlaying ? "stop-reply" : "play-reply";
+    actBtn.dataset.step = String(r.stepIndex);
+    actBtn.appendChild(makeIconSvg(isThisPlaying ? "stop_circle" : "play_arrow", 15));
+    const lbl = document.createElement("span");
+    lbl.textContent = isThisPlaying ? "停止" : "朗读";
+    actBtn.appendChild(lbl);
+
+    head.append(meta, actBtn);
+    card.appendChild(head);
+
+    if (r.prompt) {
+      const pEl = document.createElement("div");
+      pEl.className = "reply-prompt";
+      pEl.textContent = `问：${r.prompt}`;
+      card.appendChild(pEl);
+    }
+
+    const prevEl = document.createElement("div");
+    prevEl.className = "reply-preview";
+    prevEl.textContent = r.preview || "";
+    card.appendChild(prevEl);
+    listEl.appendChild(card);
+  }
 }
 
 function renderSettingsTab() {
   const engineGrid = document.getElementById("engine-grid");
   if (engineGrid) {
-    engineGrid.innerHTML = ENGINE_META.map((e) => {
-      const active = state.config.engine === e.id;
-      const badge =
-        e.id === "edge" && !state.edgeAvailable
-          ? `<span class="mini-warn">未安装</span>`
-          : e.id === "gemini" && !state.geminiApiKeyConfigured
-            ? `<span class="mini-warn">需 Key</span>`
-            : "";
-      return `
-        <button class="engine-card ${active ? "active" : ""}" data-engine="${e.id}">
-          <div class="engine-title">${escapeHtml(e.name)} ${badge}</div>
-          <div class="engine-desc">${escapeHtml(e.desc)}</div>
-        </button>
-      `;
-    }).join("");
+    engineGrid.replaceChildren();
+    for (const e of ENGINE_META) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "engine-card" + (state.config.engine === e.id ? " active" : "");
+      btn.dataset.engine = e.id;
+
+      const tRow = document.createElement("div");
+      tRow.className = "engine-title";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = e.name;
+      tRow.appendChild(nameSpan);
+
+      let badgeText = "";
+      if (e.id === "kokoro" && !state.kokoroAvailable) badgeText = "未下载模型";
+      else if (e.id === "edge" && !state.edgeAvailable) badgeText = "未安装";
+      else if (e.id === "gemini" && !state.geminiApiKeyConfigured) badgeText = "需 Key";
+      if (badgeText) {
+        const w = document.createElement("span");
+        w.className = "mini-warn";
+        w.textContent = badgeText;
+        tRow.appendChild(w);
+      }
+
+      const dEl = document.createElement("div");
+      dEl.className = "engine-desc";
+      dEl.textContent = e.desc;
+
+      btn.append(tRow, dEl);
+      engineGrid.appendChild(btn);
+    }
   }
 
-  // Voice picker based on selected (or effective) engine
   const voiceLabel = document.getElementById("voice-label");
   const voiceSelect = document.getElementById("voice-select");
   const activeEng = state.config.engine === "auto" ? state.effectiveEngine : state.config.engine;
@@ -253,9 +309,19 @@ function renderSettingsTab() {
   if (voiceSelect && voiceLabel) {
     let options = [];
     let selectedVal = "";
-    let configKey = "edgeVoice";
+    let configKey = "kokoroVoice";
 
-    if (activeEng === "edge") {
+    if (activeEng === "kokoro") {
+      voiceLabel.textContent = "Kokoro 本地神经音色 (103 中英双语精选)";
+      options = state.voices.kokoro || [];
+      selectedVal = String(state.config.kokoroVoice || "45");
+      configKey = "kokoroVoice";
+    } else if (activeEng === "onecore") {
+      voiceLabel.textContent = "Windows OneCore 极速离线音色 (58ms)";
+      options = state.voices.onecore || [];
+      selectedVal = String(state.config.onecoreVoice || "Microsoft Yaoyao");
+      configKey = "onecoreVoice";
+    } else if (activeEng === "edge") {
       voiceLabel.textContent = "Edge 神经语音音色";
       options = state.voices.edge || [];
       selectedVal = state.config.edgeVoice || "zh-CN-XiaoxiaoNeural";
@@ -278,19 +344,20 @@ function renderSettingsTab() {
     }
 
     voiceSelect.dataset.configKey = configKey;
-    voiceSelect.innerHTML = options
-      .map(
-        (o) =>
-          `<option value="${escapeHtml(o.id)}" ${o.id === selectedVal ? "selected" : ""}>${escapeHtml(o.label || o.id)}</option>`,
-      )
-      .join("");
+    voiceSelect.replaceChildren();
+    for (const o of options) {
+      const opt = document.createElement("option");
+      opt.value = o.id;
+      opt.textContent = o.label || o.id;
+      if (o.id === selectedVal) opt.selected = true;
+      voiceSelect.appendChild(opt);
+    }
   }
 
-  // Sliders
   const speedSlider = document.getElementById("speed-slider");
   const speedVal = document.getElementById("speed-val");
   if (speedSlider && speedVal) {
-    const sp = Number(state.config.speed ?? 1.0);
+    const sp = Number(state.config.speed ?? 1.05);
     speedSlider.value = String(sp);
     speedVal.textContent = `${sp.toFixed(2)}x`;
   }
@@ -303,11 +370,7 @@ function renderSettingsTab() {
     pitchVal.textContent = `${pt >= 0 ? "+" : ""}${pt} Hz`;
   }
 
-  // Toggles & inputs
-  const setChk = (id, v) => {
-    const el = document.getElementById(id);
-    if (el) el.checked = !!v;
-  };
+  const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
   setChk("chk-auto-read", state.config.autoRead);
   setChk("chk-stop-turn", state.config.stopOnNewTurn);
   setChk("chk-skip-code", state.config.skipCodeBlocks);
@@ -328,7 +391,6 @@ function renderSettingsTab() {
 }
 
 function bindEvents() {
-  // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeTab = btn.dataset.tab;
@@ -337,25 +399,20 @@ function bindEvents() {
     });
   });
 
-  // Top quick bar
   document.getElementById("btn-play-latest")?.addEventListener("click", async () => {
     try {
       await callTool("app_speak_reply", { conversationId: state.activeConversationId });
       showToast("开始朗读最新回复");
-      setTimeout(() => refreshState(false), 350);
-    } catch (err) {
-      showToast(err.message, true);
-    }
+      setTimeout(() => refreshState(false), 300);
+    } catch (err) { showToast(err.message, true); }
   });
 
   document.getElementById("btn-play-clip")?.addEventListener("click", async () => {
     try {
       await callTool("app_speak_clipboard", {});
       showToast("开始朗读剪贴板");
-      setTimeout(() => refreshState(false), 350);
-    } catch (err) {
-      showToast(err.message, true);
-    }
+      setTimeout(() => refreshState(false), 300);
+    } catch (err) { showToast(err.message, true); }
   });
 
   document.getElementById("btn-stop-top")?.addEventListener("click", async () => {
@@ -365,25 +422,20 @@ function bindEvents() {
       renderHeader();
       renderRepliesTab();
       showToast("已停止朗读");
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    } catch (err) { showToast(err.message, true); }
   });
 
   document.getElementById("btn-desktop-gui")?.addEventListener("click", async () => {
     try {
       await callTool("app_open_desktop_gui", {});
       showToast("已打开独立桌面悬浮窗");
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    } catch (err) { showToast(err.message, true); }
   });
 
   document.getElementById("auto-indicator")?.addEventListener("click", () => {
     patchConfig({ autoRead: !state.config.autoRead });
   });
 
-  // Conversation switcher & refresh
   document.getElementById("conv-select")?.addEventListener("change", async (e) => {
     state.activeConversationId = e.target.value;
     await refreshState(false);
@@ -394,91 +446,61 @@ function bindEvents() {
     showToast("已刷新回复列表");
   });
 
-  // Reply list delegated clicks
   document.getElementById("replies-list")?.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
     try {
       if (action === "play-reply") {
-        const stepIndex = Number(btn.dataset.step);
         await callTool("app_speak_reply", {
           conversationId: state.activeConversationId,
-          stepIndex,
+          stepIndex: Number(btn.dataset.step),
         });
         showToast("正在朗读本条回复…");
-        setTimeout(() => refreshState(false), 350);
+        setTimeout(() => refreshState(false), 300);
       } else if (action === "stop-reply") {
         await callTool("app_stop", {});
         state.playback = { playing: false };
         renderHeader();
         renderRepliesTab();
       }
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    } catch (err) { showToast(err.message, true); }
   });
 
-  // Engine selector
   document.getElementById("engine-grid")?.addEventListener("click", (e) => {
     const card = e.target.closest("button[data-engine]");
     if (!card) return;
     patchConfig({ engine: card.dataset.engine });
   });
 
-  // Voice selector
   document.getElementById("voice-select")?.addEventListener("change", (e) => {
-    const key = e.target.dataset.configKey || "edgeVoice";
+    const key = e.target.dataset.configKey || "kokoroVoice";
     patchConfig({ [key]: e.target.value });
   });
 
-  // Speed slider + presets
-  const speedSlider = document.getElementById("speed-slider");
-  speedSlider?.addEventListener("input", (e) => {
+  document.getElementById("speed-slider")?.addEventListener("input", (e) => {
     const v = Number(e.target.value);
     document.getElementById("speed-val").textContent = `${v.toFixed(2)}x`;
     debouncedPatch({ speed: v });
   });
-
   document.querySelectorAll("[data-speed-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const v = Number(btn.dataset.speedPreset);
-      patchConfig({ speed: v });
-    });
+    btn.addEventListener("click", () => patchConfig({ speed: Number(btn.dataset.speedPreset) }));
   });
 
-  // Pitch slider + presets
-  const pitchSlider = document.getElementById("pitch-slider");
-  pitchSlider?.addEventListener("input", (e) => {
+  document.getElementById("pitch-slider")?.addEventListener("input", (e) => {
     const v = Number(e.target.value);
     document.getElementById("pitch-val").textContent = `${v >= 0 ? "+" : ""}${v} Hz`;
     debouncedPatch({ pitch: v });
   });
-
   document.querySelectorAll("[data-pitch-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const v = Number(btn.dataset.pitchPreset);
-      patchConfig({ pitch: v });
-    });
+    btn.addEventListener("click", () => patchConfig({ pitch: Number(btn.dataset.pitchPreset) }));
   });
 
-  // Checkboxes
-  document.getElementById("chk-auto-read")?.addEventListener("change", (e) => {
-    patchConfig({ autoRead: e.target.checked });
-  });
-  document.getElementById("chk-stop-turn")?.addEventListener("change", (e) => {
-    patchConfig({ stopOnNewTurn: e.target.checked });
-  });
-  document.getElementById("chk-skip-code")?.addEventListener("change", (e) => {
-    patchConfig({ skipCodeBlocks: e.target.checked });
-  });
+  document.getElementById("chk-auto-read")?.addEventListener("change", (e) => patchConfig({ autoRead: e.target.checked }));
+  document.getElementById("chk-stop-turn")?.addEventListener("change", (e) => patchConfig({ stopOnNewTurn: e.target.checked }));
+  document.getElementById("chk-skip-code")?.addEventListener("change", (e) => patchConfig({ skipCodeBlocks: e.target.checked }));
+  document.getElementById("inp-max-chars")?.addEventListener("change", (e) => patchConfig({ maxChars: Number(e.target.value) || 1500 }));
 
-  document.getElementById("inp-max-chars")?.addEventListener("change", (e) => {
-    const n = Number(e.target.value) || 1500;
-    patchConfig({ maxChars: n });
-  });
-
-  // Gemini key save
   document.getElementById("btn-save-gemini")?.addEventListener("click", async () => {
     const keyInput = document.getElementById("inp-gemini-key");
     const styleInput = document.getElementById("inp-gemini-style");
@@ -490,43 +512,32 @@ function bindEvents() {
     await patchConfig(patch);
   });
 
-  // Preview sample
   document.getElementById("btn-preview-voice")?.addEventListener("click", async () => {
     try {
       await callTool("app_speak_text", {
-        text: "你好，这是 Antigravity 朗读插件的试听语音，当前语速与音高调节已生效。",
+        text: "你好，这是 Antigravity 极速朗读插件试听，当前语速与音高设置已生效。",
       });
       showToast("正在试听当前音色…");
-      setTimeout(() => refreshState(false), 350);
-    } catch (err) {
-      showToast(err.message, true);
-    }
+      setTimeout(() => refreshState(false), 300);
+    } catch (err) { showToast(err.message, true); }
   });
 
-  // Custom speak tab
   document.getElementById("btn-speak-custom")?.addEventListener("click", async () => {
     const txt = document.getElementById("custom-text")?.value?.trim();
-    if (!txt) {
-      showToast("请先输入或粘贴文字", true);
-      return;
-    }
+    if (!txt) { showToast("请先输入或粘贴文字", true); return; }
     try {
       await callTool("app_speak_text", { text: txt });
       showToast("开始朗读输入文本");
-      setTimeout(() => refreshState(false), 350);
-    } catch (err) {
-      showToast(err.message, true);
-    }
+      setTimeout(() => refreshState(false), 300);
+    } catch (err) { showToast(err.message, true); }
   });
 
   document.getElementById("btn-speak-clip-tab")?.addEventListener("click", async () => {
     try {
       await callTool("app_speak_clipboard", {});
       showToast("开始朗读剪贴板内容");
-      setTimeout(() => refreshState(false), 350);
-    } catch (err) {
-      showToast(err.message, true);
-    }
+      setTimeout(() => refreshState(false), 300);
+    } catch (err) { showToast(err.message, true); }
   });
 
   document.getElementById("btn-stop-custom")?.addEventListener("click", async () => {
@@ -537,7 +548,6 @@ function bindEvents() {
   });
 }
 
-// Register MCP App handlers BEFORE connect()
 app.ontoolresult = (result) => {
   if (result?.structuredContent) {
     mergeState(result.structuredContent);

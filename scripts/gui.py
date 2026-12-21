@@ -32,11 +32,13 @@ OK = "#22c55e"
 DANGER = "#ef4444"
 
 ENGINE_LABELS = [
-    ("auto", "Auto 智能"),
-    ("edge", "Edge 神经语音"),
-    ("gemini", "Gemini Studio"),
-    ("google", "Google 免Key"),
-    ("sapi", "Windows SAPI"),
+    ("auto", "Auto"),
+    ("kokoro", "Kokoro本地"),
+    ("onecore", "OneCore极速"),
+    ("edge", "Edge神经"),
+    ("gemini", "Gemini"),
+    ("google", "Google"),
+    ("sapi", "SAPI"),
 ]
 
 
@@ -49,6 +51,7 @@ class ReadAloudApp(tk.Tk):
         self.minsize(370, 56)
 
         self.cfg = tts_engine.load_config()
+        self.onecore_voices: list[dict[str, str]] = []
         self.sapi_voices: list[dict[str, str]] = []
         self.replies: list[dict] = []
         self.active_conv_id = ""
@@ -270,13 +273,15 @@ class ReadAloudApp(tk.Tk):
 
     def _load_async_data(self) -> None:
         def _bg():
+            oc = tts_engine.list_onecore_voices()
             sapi = tts_engine.list_sapi_voices()
             data = tts_engine.get_conversation_replies("", limit=30)
-            self.after(0, lambda: self._apply_loaded_data(sapi, data))
+            self.after(0, lambda: self._apply_loaded_data(oc, sapi, data))
 
         threading.Thread(target=_bg, daemon=True).start()
 
-    def _apply_loaded_data(self, sapi: list[dict], replies_data: dict) -> None:
+    def _apply_loaded_data(self, oc: list[dict], sapi: list[dict], replies_data: dict) -> None:
+        self.onecore_voices = oc
         self.sapi_voices = sapi
         self._populate_voices()
         self._render_replies(replies_data)
@@ -315,7 +320,15 @@ class ReadAloudApp(tk.Tk):
         eff = tts_engine.get_effective_engine(self.cfg)
         self._voice_id_map.clear()
 
-        if eff == "edge":
+        if eff == "kokoro":
+            self.voice_title_lbl.configure(text="Kokoro 音色：")
+            items = tts_engine.KOKORO_VOICES
+            cur_id = str(self.cfg.get("kokoroVoice") or "45")
+        elif eff == "onecore":
+            self.voice_title_lbl.configure(text="OneCore 音色：")
+            items = self.onecore_voices or [{"id": "Microsoft Yaoyao", "label": "Microsoft Yaoyao (zh-CN)"}]
+            cur_id = str(self.cfg.get("onecoreVoice") or "Microsoft Yaoyao")
+        elif eff == "edge":
             self.voice_title_lbl.configure(text="Edge 音色：")
             items = tts_engine.EDGE_VOICES
             cur_id = str(self.cfg.get("edgeVoice") or "zh-CN-XiaoxiaoNeural")
@@ -351,7 +364,11 @@ class ReadAloudApp(tk.Tk):
         lbl = self.voice_var.get()
         vid = self._voice_id_map.get(lbl, lbl)
         eff = tts_engine.get_effective_engine(self.cfg)
-        if eff == "edge":
+        if eff == "kokoro":
+            self.cfg["kokoroVoice"] = vid
+        elif eff == "onecore":
+            self.cfg["onecoreVoice"] = vid
+        elif eff == "edge":
             self.cfg["edgeVoice"] = vid
         elif eff == "gemini":
             self.cfg["geminiVoice"] = vid

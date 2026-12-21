@@ -29,7 +29,7 @@ def main() -> int:
 
     try:
         inv_num = int(payload.get("invocationNum", 0))
-        if inv_num == 0 and tts_engine.PID_FILE.exists():
+        if inv_num == 0 and (tts_engine.PID_FILE.exists() or tts_engine.get_playback_status().get("playing")):
             cfg = tts_engine.load_config()
             if cfg.get("stopOnNewTurn", True):
                 tts_engine.stop_playback()

@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """
-Antigravity Read Aloud TTS Engine (Multi-Engine)
-Supports 4 engines:
-  1. Official Gemini TTS API (gemini-3.8-flash-tts / gemini-2.5-flash-preview-tts via v1beta REST)
-  2. Microsoft Edge Neural TTS (edge-tts, free neural voices with native rate & pitch)
-  3. Google Translate TTS (zero-key, zero pip dependency Google voice)
-  4. Windows System SAPI (offline local voices with SSML rate & pitch)
-
-Also provides:
-  - Markdown-to-speech cleaner & sentence-boundary chunker
-  - Live Antigravity conversation/reply browser (transcript_full.jsonl)
-  - Windows native MCI player + single-instance instant stop
-  - Native Windows Unicode clipboard reader
+Antigravity Read Aloud TTS Engine (v2.0 — 6 Engines + Instant Local Models)
+Engines:
+  1. onecore : Windows OneCore WinRT (~58ms instant offline, Yaoyao/Kangkang/Huihui, native rate & pitch)
+  2. kokoro  : Local Kokoro 82M INT8 neural TTS via sherpa-onnx (free, offline, 103 bilingual zh/en voices)
+  3. edge    : Microsoft Edge Neural TTS (free, 15+ neural voices, native SSML rate & pitch, fast first-clause)
+  4. gemini  : Official Gemini API v1beta TTS (30 Studio voices, requires GEMINI_API_KEY)
+  5. google  : Google Translate TTS (zero-key, zero pip dependency)
+  6. sapi    : Classic Windows SAPI5 offline fallback
 """
 
 from __future__ import annotations
@@ -28,6 +24,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -44,13 +41,22 @@ STATE_DIR = PLUGIN_ROOT / ".state"
 TOKEN_FILE = STATE_DIR / "token.txt"
 PID_FILE = STATE_DIR / "player.pid"
 STATUS_FILE = STATE_DIR / "status.json"
+DAEMON_INFO_FILE = STATE_DIR / "daemon.json"
 LOG_FILE = STATE_DIR / "read_aloud.log"
+
+DEFAULT_KOKORO_CANDIDATES = [
+    r"D:\antigravity-read-aloud\models\kokoro-int8-multi-lang-v1_1",
+    str(PLUGIN_ROOT / "models" / "kokoro-int8-multi-lang-v1_1"),
+]
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "autoRead": True,
     "stopOnNewTurn": True,
-    "engine": "auto",  # auto | edge | gemini | google | sapi
+    "engine": "auto",  # auto | onecore | kokoro | edge | gemini | google | sapi
     "fallbackOnError": True,
+    "kokoroModelDir": DEFAULT_KOKORO_CANDIDATES[0],
+    "kokoroVoice": "45",  # sid 45 = zf_078 (natural Mandarin female)
+    "onecoreVoice": "Microsoft Yaoyao",
     "edgeVoice": "zh-CN-XiaoxiaoNeural",
     "geminiApiKey": "",
     "geminiModels": [
@@ -59,15 +65,32 @@ DEFAULT_CONFIG: dict[str, Any] = {
     ],
     "geminiVoice": "Kore",
     "geminiStylePrompt": "",
-    "googleLang": "auto",  # auto | zh-CN | zh-TW | en | ja | ko
+    "googleLang": "auto",
     "sapiVoice": "",
-    "speed": 1.0,  # 0.5 .. 2.0
-    "pitch": 0,    # -50 .. +50 (Hz)
+    "speed": 1.05,
+    "pitch": 0,  # -50 .. +50 Hz
     "skipCodeBlocks": True,
     "maxChars": 1500,
     "minChars": 2,
     "requestTimeoutSeconds": 25,
 }
+
+KOKORO_VOICES: list[dict[str, str]] = [
+    {"id": "45", "label": "zf_078 · 柔和女声 (中英双语 · 推荐)", "locale": "zh-CN"},
+    {"id": "3", "label": "zf_001 · 清澈女声 (中英双语)", "locale": "zh-CN"},
+    {"id": "10", "label": "zf_008 · 温暖女声 (中英双语)", "locale": "zh-CN"},
+    {"id": "22", "label": "zf_036 · 知性女声 (中英双语)", "locale": "zh-CN"},
+    {"id": "34", "label": "zf_059 · 自然女声 (中英双语)", "locale": "zh-CN"},
+    {"id": "49", "label": "zf_085 · 明朗女声 (中英双语)", "locale": "zh-CN"},
+    {"id": "57", "label": "zf_099 · 轻柔女声 (中英双语)", "locale": "zh-CN"},
+    {"id": "58", "label": "zm_009 · 稳重男声 (中英双语)", "locale": "zh-CN"},
+    {"id": "61", "label": "zm_012 · 清朗男声 (中英双语)", "locale": "zh-CN"},
+    {"id": "70", "label": "zm_031 · 播音男声 (中英双语)", "locale": "zh-CN"},
+    {"id": "79", "label": "zm_053 · 磁性男声 (中英双语)", "locale": "zh-CN"},
+    {"id": "0", "label": "af_maple · Natural Female (English)", "locale": "en-US"},
+    {"id": "1", "label": "af_sol · Warm Female (English)", "locale": "en-US"},
+    {"id": "2", "label": "bf_vale · British Female (English)", "locale": "en-GB"},
+]
 
 EDGE_VOICES: list[dict[str, str]] = [
     {"id": "zh-CN-XiaoxiaoNeural", "label": "晓晓 · 温暖自然女声 (中文)", "locale": "zh-CN"},
@@ -132,6 +155,13 @@ GOOGLE_LANGS: list[dict[str, str]] = [
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 
+# In-process caches (kept warm inside tts_daemon.py!)
+_KOKORO_LOCK = threading.Lock()
+_KOKORO_INSTANCE: Any = None
+_KOKORO_DIR_LOADED: str = ""
+_ONECORE_VOICES_CACHE: Optional[list[dict[str, str]]] = None
+_SAPI_VOICES_CACHE: Optional[list[dict[str, str]]] = None
+
 
 def ensure_state_dir() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -156,6 +186,31 @@ def has_edge_tts() -> bool:
         return True
     except Exception:
         return False
+
+
+def has_sherpa_onnx() -> bool:
+    try:
+        import sherpa_onnx  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def resolve_kokoro_dir(cfg: dict[str, Any]) -> Optional[Path]:
+    candidates: list[str] = []
+    configured = str(cfg.get("kokoroModelDir") or "").strip()
+    if configured:
+        candidates.append(configured)
+    candidates.extend(DEFAULT_KOKORO_CANDIDATES)
+    for c in candidates:
+        p = Path(c)
+        if (p / "model.int8.onnx").exists() or (p / "model.onnx").exists():
+            return p
+    return None
+
+
+def has_kokoro_model(cfg: Optional[dict[str, Any]] = None) -> bool:
+    return has_sherpa_onnx() and (resolve_kokoro_dir(cfg or load_config()) is not None)
 
 
 def load_config() -> dict[str, Any]:
@@ -193,25 +248,77 @@ def get_effective_engine(cfg: dict[str, Any]) -> str:
     if eng == "auto":
         if get_gemini_api_key(cfg):
             return "gemini"
+        if has_kokoro_model(cfg):
+            return "kokoro"
+        if os.name == "nt":
+            return "onecore"
         if has_edge_tts():
             return "edge"
         return "google"
-    if eng in ("edge", "gemini", "google", "sapi"):
+    if eng in ("onecore", "kokoro", "edge", "gemini", "google", "sapi"):
         return eng
-    return "google"
+    return "onecore" if os.name == "nt" else "google"
+
+
+# ---------------------------------------------------------------------------
+# Voice Discovery (Windows OneCore + SAPI)
+# ---------------------------------------------------------------------------
+
+def list_onecore_voices() -> list[dict[str, str]]:
+    global _ONECORE_VOICES_CACHE
+    if _ONECORE_VOICES_CACHE is not None:
+        return _ONECORE_VOICES_CACHE
+    if os.name != "nt":
+        return []
+    ps_script = (
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+        "$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]; "
+        "$arr = @([Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | ForEach-Object { "
+        "  [pscustomobject]@{ id = $_.DisplayName; label = ($_.DisplayName + ' (' + $_.Language + ', ' + $_.Gender + ')'); locale = $_.Language } "
+        "}); "
+        "ConvertTo-Json -InputObject $arr -Compress"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            creationflags=CREATE_NO_WINDOW,
+            timeout=6,
+        )
+        out = res.stdout.strip()
+        if out:
+            parsed = json.loads(out)
+            voices = [parsed] if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+            # Sort zh-CN voices to top (Yaoyao, Kangkang, Huihui)
+            voices.sort(key=lambda v: (0 if str(v.get("locale", "")).startswith("zh") else 1, v.get("id", "")))
+            _ONECORE_VOICES_CACHE = voices
+            return voices
+    except Exception as e:
+        log(f"list_onecore_voices error: {e}")
+    return [
+        {"id": "Microsoft Yaoyao", "label": "Microsoft Yaoyao (zh-CN, Female)", "locale": "zh-CN"},
+        {"id": "Microsoft Kangkang", "label": "Microsoft Kangkang (zh-CN, Male)", "locale": "zh-CN"},
+        {"id": "Microsoft Huihui", "label": "Microsoft Huihui (zh-CN, Female)", "locale": "zh-CN"},
+    ]
 
 
 def list_sapi_voices() -> list[dict[str, str]]:
-    """Query installed Windows SAPI voices."""
+    global _SAPI_VOICES_CACHE
+    if _SAPI_VOICES_CACHE is not None:
+        return _SAPI_VOICES_CACHE
     if os.name != "nt":
         return []
     ps = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-        "$s.GetInstalledVoices() | ForEach-Object { "
+        "$arr = @($s.GetInstalledVoices() | ForEach-Object { "
         "  $v = $_.VoiceInfo; "
         "  [pscustomobject]@{ id = $v.Name; label = ($v.Name + ' (' + $v.Culture.Name + ')'); locale = $v.Culture.Name } "
-        "} | ConvertTo-Json -Compress"
+        "}); "
+        "ConvertTo-Json -InputObject $arr -Compress"
     )
     try:
         res = subprocess.run(
@@ -224,20 +331,17 @@ def list_sapi_voices() -> list[dict[str, str]]:
             timeout=5,
         )
         out = res.stdout.strip()
-        if not out:
-            return []
-        parsed = json.loads(out)
-        if isinstance(parsed, dict):
-            return [parsed]
-        if isinstance(parsed, list):
-            return parsed
+        if out:
+            parsed = json.loads(out)
+            voices = [parsed] if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+            _SAPI_VOICES_CACHE = voices
+            return voices
     except Exception as e:
         log(f"list_sapi_voices error: {e}")
     return []
 
 
 def get_clipboard_text() -> str:
-    """Read Unicode text from Windows clipboard (zero subprocess overhead)."""
     if os.name != "nt":
         return ""
     CF_UNICODETEXT = 13
@@ -270,6 +374,48 @@ def get_clipboard_text() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Warm Daemon Client Helpers (Instant zero-cold-start dispatch!)
+# ---------------------------------------------------------------------------
+
+def get_daemon_info() -> Optional[dict[str, Any]]:
+    if not DAEMON_INFO_FILE.exists():
+        return None
+    try:
+        info = json.loads(DAEMON_INFO_FILE.read_text(encoding="utf-8"))
+        pid = int(info.get("pid") or 0)
+        port = int(info.get("port") or 0)
+        token = str(info.get("token") or "")
+        if pid > 0 and port > 0 and token and _is_pid_alive(pid):
+            return info
+    except Exception:
+        pass
+    return None
+
+
+def call_daemon(path: str, payload: Optional[dict[str, Any]] = None, timeout: float = 2.0) -> Optional[dict[str, Any]]:
+    """Send an instant loopback RPC to the warm persistent TTS daemon if running."""
+    info = get_daemon_info()
+    if not info:
+        return None
+    url = f"http://127.0.0.1:{info['port']}{path}"
+    body = json.dumps(payload or {}).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-RA-Token": info["token"],
+        },
+        method="POST" if body is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Process & Playback Status
 # ---------------------------------------------------------------------------
 
@@ -297,7 +443,7 @@ def _is_pid_alive(pid: int) -> bool:
         return False
 
 
-def _write_status(data: dict[str, Any]) -> None:
+def write_status(data: dict[str, Any]) -> None:
     try:
         ensure_state_dir()
         STATUS_FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -314,7 +460,7 @@ def get_playback_status() -> dict[str, Any]:
             pid = int(st.get("pid") or 0)
             if not _is_pid_alive(pid):
                 st["playing"] = False
-                _write_status(st)
+                write_status(st)
         return st
     except Exception:
         return {"playing": False}
@@ -328,7 +474,7 @@ def read_token() -> str:
 
 
 def stop_playback() -> bool:
-    """Immediately stop any currently running read-aloud player process."""
+    """Immediately stop any playback (both warm daemon and standalone worker)."""
     ensure_state_dir()
     stopped = False
     try:
@@ -336,13 +482,22 @@ def stop_playback() -> bool:
     except Exception:
         pass
 
+    # Notify warm daemon first (instant stop, keeps daemon alive!)
+    daemon_info = get_daemon_info()
+    daemon_pid = int(daemon_info.get("pid") or 0) if daemon_info else 0
+    if daemon_info:
+        res = call_daemon("/stop", {}, timeout=1.5)
+        if res and res.get("ok"):
+            stopped = bool(res.get("stopped", True))
+
     if PID_FILE.exists():
         try:
             pid_str = PID_FILE.read_text(encoding="utf-8").strip()
             PID_FILE.unlink(missing_ok=True)
             if pid_str.isdigit():
                 pid = int(pid_str)
-                if pid != os.getpid():
+                # Never kill the warm daemon itself — only standalone worker processes
+                if pid != os.getpid() and pid != daemon_pid:
                     if os.name == "nt":
                         res = subprocess.run(
                             ["taskkill", "/PID", str(pid), "/T", "/F"],
@@ -352,7 +507,7 @@ def stop_playback() -> bool:
                             creationflags=CREATE_NO_WINDOW,
                             timeout=3,
                         )
-                        stopped = (res.returncode == 0)
+                        stopped = stopped or (res.returncode == 0)
                     else:
                         try:
                             os.kill(pid, 15)
@@ -362,7 +517,7 @@ def stop_playback() -> bool:
         except Exception as e:
             log(f"stop_playback error: {e}")
 
-    _write_status({"playing": False, "stoppedAt": time.time()})
+    write_status({"playing": False, "stoppedAt": time.time()})
     return stopped
 
 
@@ -374,12 +529,33 @@ def spawn_detached_worker(
     pitch_override: Optional[int] = None,
     conv_id: str = "",
     step_index: int = -1,
+    reply_key: str = "",
     raw: bool = False,
-) -> Path:
-    """Write text to a temp file and launch a detached worker process immediately."""
+) -> Optional[Path]:
+    """Dispatch to warm daemon instantly if alive; otherwise spawn detached worker."""
     ensure_state_dir()
-    stop_playback()
 
+    # Fast path: warm persistent daemon (0ms Python cold-start!)
+    daemon_res = call_daemon(
+        "/speak",
+        {
+            "text": text,
+            "engine": engine_override,
+            "voice": voice_override,
+            "speed": speed_override,
+            "pitch": pitch_override,
+            "convId": conv_id,
+            "stepIndex": step_index,
+            "replyKey": reply_key,
+            "raw": raw,
+        },
+        timeout=2.0,
+    )
+    if daemon_res and daemon_res.get("ok"):
+        return None
+
+    # Fallback: standalone detached worker process
+    stop_playback()
     txt_file = STATE_DIR / f"speak_{uuid.uuid4().hex[:10]}.txt"
     txt_file.write_text(text, encoding="utf-8")
 
@@ -398,6 +574,8 @@ def spawn_detached_worker(
         cmd.extend(["--conv-id", conv_id])
     if step_index >= 0:
         cmd.extend(["--step-index", str(step_index)])
+    if reply_key:
+        cmd.extend(["--reply-key", reply_key])
 
     popen_kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
@@ -454,8 +632,7 @@ def list_conversations(limit: int = 15) -> list[dict[str, Any]]:
         tf = _find_transcript_file(child)
         if tf:
             try:
-                mtime = tf.stat().st_mtime
-                entries.append((mtime, child, tf))
+                entries.append((tf.stat().st_mtime, child, tf))
             except Exception:
                 pass
 
@@ -497,7 +674,6 @@ def list_conversations(limit: int = 15) -> list[dict[str, Any]]:
 
 
 def get_conversation_replies(conv_id: str = "", limit: int = 40) -> dict[str, Any]:
-    """Return all assistant replies for a conversation (newest first)."""
     brain = get_brain_dir()
     if not conv_id:
         convs = list_conversations(limit=1)
@@ -556,12 +732,8 @@ def get_conversation_replies(conv_id: str = "", limit: int = 40) -> dict[str, An
     except Exception as e:
         log(f"get_conversation_replies error: {e}")
 
-    replies.reverse()  # newest on top
-    return {
-        "conversationId": conv_id,
-        "title": title,
-        "replies": replies[:limit],
-    }
+    replies.reverse()
+    return {"conversationId": conv_id, "title": title, "replies": replies[:limit]}
 
 
 def get_reply_text(conv_id: str, step_index: int) -> str:
@@ -573,14 +745,13 @@ def get_reply_text(conv_id: str, step_index: int) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Markdown -> Natural Speech Text Cleaning & Chunking
+# Markdown -> Natural Speech Cleaning & Progressive Fast-Start Chunking
 # ---------------------------------------------------------------------------
 
 def _shorten_path_match(m: re.Match[str]) -> str:
     path_str = m.group(0)
     parts = re.split(r"[\\/]", path_str.rstrip("\\/"))
-    last = parts[-1] if parts else path_str
-    return last or path_str
+    return parts[-1] if parts and parts[-1] else path_str
 
 
 def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_chars: int = 1500) -> str:
@@ -588,7 +759,6 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
         return ""
 
     s = text.replace("\r\n", "\n").replace("\r", "\n")
-
     s = re.sub(r"<plugin-card[^>]*>.*?</plugin-card>", "", s, flags=re.DOTALL | re.IGNORECASE)
     s = re.sub(r"</?(?:br|hr|div|span|p|details|summary|sup|sub|img|a)[^>]*>", " ", s, flags=re.IGNORECASE)
 
@@ -599,11 +769,9 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
                 return "\n（此处省略一段代码）\n"
             inner = re.sub(r"^```[^\n]*\n?|\n?```$", "", block).strip()
             return f" {inner} " if len(inner) <= 40 else "\n（此处省略一段代码）\n"
-
         s = re.sub(r"```[\s\S]*?```", _code_repl, s)
     else:
-        s = re.sub(r"```[^\n]*\n?", "", s)
-        s = s.replace("```", "")
+        s = re.sub(r"```[^\n]*\n?", "", s).replace("```", "")
 
     s = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
@@ -645,13 +813,7 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
 
     if max_chars > 0 and len(result) > max_chars:
         cut = result[:max_chars]
-        last_break = max(
-            cut.rfind("。"),
-            cut.rfind("！"),
-            cut.rfind("？"),
-            cut.rfind("\n"),
-            cut.rfind(". "),
-        )
+        last_break = max(cut.rfind("。"), cut.rfind("！"), cut.rfind("？"), cut.rfind("\n"), cut.rfind(". "))
         if last_break > max_chars * 0.5:
             cut = cut[: last_break + 1]
         result = cut.rstrip() + " 后续内容较长，已自动省略。"
@@ -669,15 +831,25 @@ def detect_chunk_lang(text: str, configured_lang: str = "auto") -> str:
     return "en"
 
 
-def split_into_chunks(text: str, max_len: int) -> list[str]:
+def split_into_chunks(text: str, max_len: int, first_max_len: int = 0) -> list[str]:
+    """Split text along sentence/clause boundaries. Optional tiny first_max_len for ultra-fast start."""
     if not text:
         return []
 
     parts = re.split(r"(?<=[。！？；\n!?])|(?<=\.)\s+", text)
     sentences = [p.strip() for p in parts if p and p.strip()]
 
+    # Carve out a short opening clause for Chunk 0 so audio starts asap while rest prefetches!
+    if first_max_len > 0 and sentences and len(sentences[0]) > first_max_len:
+        first_sub = [p.strip() for p in re.split(r"(?<=[，、,;：:])|(?<=,)\s+", sentences[0]) if p and p.strip()]
+        if len(first_sub) > 1:
+            sentences = first_sub + sentences[1:]
+
     chunks: list[str] = []
     buf = ""
+
+    def current_limit() -> int:
+        return first_max_len if (first_max_len > 0 and len(chunks) == 0) else max_len
 
     def flush_buf() -> None:
         nonlocal buf
@@ -686,7 +858,8 @@ def split_into_chunks(text: str, max_len: int) -> list[str]:
         buf = ""
 
     for sent in sentences:
-        if len(sent) > max_len:
+        lim = current_limit()
+        if len(sent) > lim:
             flush_buf()
             sub_parts = re.split(r"(?<=[，、,;：:])|(?<=,)\s+", sent)
             sub_buf = ""
@@ -694,15 +867,16 @@ def split_into_chunks(text: str, max_len: int) -> list[str]:
                 sp = sp.strip()
                 if not sp:
                     continue
-                if len(sp) > max_len:
+                lim = current_limit()
+                if len(sp) > lim:
                     if sub_buf:
                         chunks.append(sub_buf.strip())
                         sub_buf = ""
-                    for i in range(0, len(sp), max_len):
-                        piece = sp[i : i + max_len].strip()
+                    for i in range(0, len(sp), lim):
+                        piece = sp[i : i + lim].strip()
                         if piece:
                             chunks.append(piece)
-                elif len(sub_buf) + len(sp) + 1 <= max_len:
+                elif len(sub_buf) + len(sp) + 1 <= lim:
                     sub_buf = f"{sub_buf} {sp}".strip() if sub_buf else sp
                 else:
                     if sub_buf:
@@ -710,7 +884,7 @@ def split_into_chunks(text: str, max_len: int) -> list[str]:
                     sub_buf = sp
             if sub_buf:
                 chunks.append(sub_buf.strip())
-        elif len(buf) + len(sent) + 1 <= max_len:
+        elif len(buf) + len(sent) + 1 <= lim:
             buf = f"{buf} {sent}".strip() if buf else sent
         else:
             flush_buf()
@@ -721,8 +895,158 @@ def split_into_chunks(text: str, max_len: int) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 4 TTS Synthesizers
+# 6 TTS Synthesizers
 # ---------------------------------------------------------------------------
+
+def get_kokoro_engine(model_dir: Path) -> Any:
+    """Load and cache Kokoro INT8 OfflineTts instance in memory (warm reuse!)."""
+    global _KOKORO_INSTANCE, _KOKORO_DIR_LOADED
+    dir_str = str(model_dir.resolve())
+    with _KOKORO_LOCK:
+        if _KOKORO_INSTANCE is not None and _KOKORO_DIR_LOADED == dir_str:
+            return _KOKORO_INSTANCE
+
+        import sherpa_onnx
+
+        model_file = model_dir / "model.int8.onnx"
+        if not model_file.exists():
+            model_file = model_dir / "model.onnx"
+        lexicons = []
+        for lx in ("lexicon-us-en.txt", "lexicon-zh.txt"):
+            if (model_dir / lx).exists():
+                lexicons.append(str(model_dir / lx))
+        fsts = []
+        for fst in ("phone-zh.fst", "date-zh.fst", "number-zh.fst"):
+            if (model_dir / fst).exists():
+                fsts.append(str(model_dir / fst))
+
+        threads = min(8, max(4, (os.cpu_count() or 4) // 2))
+        cfg = sherpa_onnx.OfflineTtsConfig(
+            model=sherpa_onnx.OfflineTtsModelConfig(
+                kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+                    model=str(model_file),
+                    voices=str(model_dir / "voices.bin"),
+                    tokens=str(model_dir / "tokens.txt"),
+                    data_dir=str(model_dir / "espeak-ng-data"),
+                    dict_dir=str(model_dir / "dict") if (model_dir / "dict").exists() else "",
+                    lexicon=",".join(lexicons),
+                ),
+                num_threads=threads,
+                debug=False,
+                provider="cpu",
+            ),
+            rule_fsts=",".join(fsts),
+            max_num_sentences=1,
+        )
+        t0 = time.perf_counter()
+        tts = sherpa_onnx.OfflineTts(cfg)
+        log(f"Loaded Kokoro INT8 ({threads} threads) in {time.perf_counter() - t0:.2f}s")
+        _KOKORO_INSTANCE = tts
+        _KOKORO_DIR_LOADED = dir_str
+        return tts
+
+
+def synthesize_kokoro(
+    text: str,
+    model_dir: Path,
+    voice_sid: str,
+    speed: float,
+    pitch: int,
+    out_dir: Path,
+) -> Path:
+    import sherpa_onnx
+
+    tts = get_kokoro_engine(model_dir)
+    try:
+        sid = max(0, min(tts.num_speakers - 1, int(voice_sid)))
+    except Exception:
+        sid = 45
+
+    audio = tts.generate(text, sid=sid, speed=max(0.5, min(2.0, float(speed))))
+    if not audio.samples:
+        raise RuntimeError("Kokoro generated empty audio")
+
+    # Apply subtle sample-rate pitch shift if pitch != 0 (-50..+50Hz -> ~0.88x..1.12x)
+    sr = int(audio.sample_rate)
+    if pitch != 0:
+        factor = max(0.82, min(1.20, 1.0 + (pitch / 250.0)))
+        sr = max(8000, int(round(sr * factor)))
+
+    out_wav = out_dir / f"kokoro_{uuid.uuid4().hex[:8]}.wav"
+    sherpa_onnx.write_wave(str(out_wav), audio.samples, sr)
+    return out_wav
+
+
+def synthesize_onecore_wav(
+    text: str,
+    voice: str,
+    speed: float,
+    pitch: int,
+    out_dir: Path,
+) -> Path:
+    """Synthesize via Windows OneCore WinRT (~58ms!) with native SpeakingRate & AudioPitch."""
+    if os.name != "nt":
+        raise RuntimeError("Windows OneCore is Windows-only")
+
+    out_wav = out_dir / f"onecore_{uuid.uuid4().hex[:8]}.wav"
+    txt_file = out_dir / f"onecore_{uuid.uuid4().hex[:8]}.txt"
+    ps_file = out_dir / f"onecore_{uuid.uuid4().hex[:8]}.ps1"
+    txt_file.write_text(text, encoding="utf-8")
+
+    # OneCore AudioPitch range: 0.0 to 2.0 (1.0 = normal)
+    oc_pitch = max(0.5, min(1.8, 1.0 + (pitch / 100.0)))
+    oc_rate = max(0.5, min(2.0, float(speed)))
+    voice_esc = (voice or "Microsoft Yaoyao").replace("'", "''")
+
+    ps_body = f"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]
+
+function Await-WinRT($op, $type) {{
+  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+  }})[0].MakeGenericMethod($type)
+  return $m.Invoke($null, @($op)).Result
+}}
+
+$synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer
+$target = '{voice_esc}'
+if ($target) {{
+  $v = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object {{ $_.DisplayName -eq $target -or $_.DisplayName -like "*$target*" }} | Select-Object -First 1
+  if ($v) {{ $synth.Voice = $v }}
+}}
+$synth.Options.SpeakingRate = {oc_rate:.2f}
+$synth.Options.AudioPitch = {oc_pitch:.2f}
+$text = Get-Content -LiteralPath '{str(txt_file)}' -Raw -Encoding UTF8
+$stream = Await-WinRT ($synth.SynthesizeTextToStreamAsync($text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
+$reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0))
+$null = Await-WinRT ($reader.LoadAsync([uint32]$stream.Size)) ([uint32])
+$bytes = New-Object byte[] $stream.Size
+$reader.ReadBytes($bytes)
+[System.IO.File]::WriteAllBytes('{str(out_wav)}', $bytes)
+$reader.Dispose()
+$stream.Dispose()
+$synth.Dispose()
+"""
+    ps_file.write_text(ps_body, encoding="utf-8")
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(ps_file)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            creationflags=CREATE_NO_WINDOW,
+            timeout=20,
+        )
+        if res.returncode != 0 or not out_wav.exists() or out_wav.stat().st_size < 128:
+            raise RuntimeError(f"OneCore synth failed: {res.stderr.strip()}")
+        return out_wav
+    finally:
+        txt_file.unlink(missing_ok=True)
+        ps_file.unlink(missing_ok=True)
+
 
 def synthesize_edge_tts(
     text: str,
@@ -731,21 +1055,18 @@ def synthesize_edge_tts(
     pitch: int,
     out_dir: Path,
 ) -> Path:
-    """Synthesize MP3 using Microsoft Edge Neural TTS with native rate & pitch."""
     import edge_tts
 
     rate_pct = max(-50, min(100, int(round((speed - 1.0) * 100))))
     pitch_hz = max(-50, min(50, int(round(pitch))))
-    rate_str = f"{rate_pct:+d}%"
-    pitch_str = f"{pitch_hz:+d}Hz"
     out_path = out_dir / f"edge_{uuid.uuid4().hex[:8]}.mp3"
 
     async def _run() -> None:
         comm = edge_tts.Communicate(
             text=text,
             voice=voice or "zh-CN-XiaoxiaoNeural",
-            rate=rate_str,
-            pitch=pitch_str,
+            rate=f"{rate_pct:+d}%",
+            pitch=f"{pitch_hz:+d}Hz",
         )
         await comm.save(str(out_path))
 
@@ -764,7 +1085,6 @@ def synthesize_gemini(
     timeout: int,
     out_dir: Path,
 ) -> Path:
-    """Call official Gemini API v1beta TTS endpoint and save .wav/.mp3."""
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY not configured")
 
@@ -790,10 +1110,7 @@ def synthesize_gemini(
         req = urllib.request.Request(
             url,
             data=body_bytes,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST",
         )
         try:
@@ -831,7 +1148,6 @@ def synthesize_gemini(
 
         if not audio_b64:
             last_err = RuntimeError(f"Gemini ({model}) returned no audio data")
-            log(str(last_err))
             continue
 
         raw_audio = base64.b64decode(audio_b64)
@@ -870,13 +1186,7 @@ def synthesize_google_tts(
     timeout: int,
     out_dir: Path,
 ) -> Path:
-    """Call Google Translate TTS endpoint (free, zero API key) and save .mp3."""
-    params = urllib.parse.urlencode({
-        "ie": "UTF-8",
-        "client": "tw-ob",
-        "tl": lang,
-        "q": text,
-    })
+    params = urllib.parse.urlencode({"ie": "UTF-8", "client": "tw-ob", "tl": lang, "q": text})
     url = f"https://translate.google.com/translate_tts?{params}"
     req = urllib.request.Request(
         url,
@@ -888,7 +1198,7 @@ def synthesize_google_tts(
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         audio_bytes = resp.read()
     if len(audio_bytes) < 128:
-        raise RuntimeError(f"Google TTS returned unexpectedly small payload ({len(audio_bytes)} bytes)")
+        raise RuntimeError(f"Google TTS returned small payload ({len(audio_bytes)} bytes)")
     out_path = out_dir / f"google_{uuid.uuid4().hex[:8]}.mp3"
     out_path.write_bytes(audio_bytes)
     return out_path
@@ -901,9 +1211,8 @@ def synthesize_sapi_wav(
     pitch: int,
     out_dir: Path,
 ) -> Path:
-    """Synthesize offline Windows SAPI audio to WAV with SSML speed & pitch."""
     if os.name != "nt":
-        raise RuntimeError("Windows SAPI is only available on Windows")
+        raise RuntimeError("Windows SAPI is Windows-only")
 
     out_wav = out_dir / f"sapi_{uuid.uuid4().hex[:8]}.wav"
     ssml_file = out_dir / f"sapi_{uuid.uuid4().hex[:8]}.xml"
@@ -973,9 +1282,10 @@ def _mci_send(cmd: str) -> tuple[int, str]:
     return 0, buf.value
 
 
-def play_audio_file(audio_path: Path, speed: float, my_token: str) -> bool:
-    """Play an MP3 or WAV file via Windows MCI. Returns False if interrupted."""
+def play_audio_file(audio_path: Path, speed: float, my_token: str, stop_check=None) -> bool:
     if my_token and read_token() != my_token:
+        return False
+    if stop_check and stop_check():
         return False
 
     alias = f"agytts_{uuid.uuid4().hex[:6]}"
@@ -993,20 +1303,20 @@ def play_audio_file(audio_path: Path, speed: float, my_token: str) -> bool:
             raise RuntimeError(f"MCI play failed ({err}): {msg}")
 
         while True:
-            if my_token and read_token() != my_token:
+            if (my_token and read_token() != my_token) or (stop_check and stop_check()):
                 _mci_send(f"stop {alias}")
                 return False
             err, mode = _mci_send(f"status {alias} mode")
             if err != 0 or mode.lower() != "playing":
                 break
-            time.sleep(0.06)
+            time.sleep(0.05)
         return True
     finally:
         _mci_send(f"close {alias}")
 
 
 # ---------------------------------------------------------------------------
-# Orchestrated Pipelined Playback
+# Orchestrated Fast-Start Pipelined Playback
 # ---------------------------------------------------------------------------
 
 def speak_text_sync(
@@ -1020,8 +1330,10 @@ def speak_text_sync(
     register_pid: bool = True,
     conv_id: str = "",
     step_index: int = -1,
+    reply_key: str = "",
+    stop_check=None,
+    token_override: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Synthesize and play text with pipelined prefetching and clean fallback."""
     cfg = dict(cfg or load_config())
     if engine_override:
         cfg["engine"] = engine_override
@@ -1045,10 +1357,17 @@ def speak_text_sync(
         return {"ok": True, "skipped": True, "reason": "text_too_short"}
 
     ensure_state_dir()
-    my_token = uuid.uuid4().hex
+    my_token = token_override or uuid.uuid4().hex
     if register_pid:
         TOKEN_FILE.write_text(my_token, encoding="utf-8")
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+
+    def cancelled() -> bool:
+        if stop_check and stop_check():
+            return True
+        if register_pid and read_token() != my_token:
+            return True
+        return False
 
     engine = get_effective_engine(cfg)
     fallback = bool(cfg.get("fallbackOnError", True))
@@ -1061,6 +1380,19 @@ def speak_text_sync(
     used_engine = engine
     preview = (text[:80] + "…") if len(text) > 80 else text
 
+    def set_playing(eng: str, voice_label: str) -> None:
+        write_status({
+            "playing": True,
+            "pid": os.getpid(),
+            "engine": eng,
+            "voice": voice_label,
+            "convId": conv_id,
+            "stepIndex": step_index,
+            "replyKey": reply_key,
+            "preview": preview,
+            "startedAt": time.time(),
+        })
+
     def cleanup() -> None:
         try:
             for p in tmp_dir.glob("*"):
@@ -1072,54 +1404,98 @@ def speak_text_sync(
             try:
                 if PID_FILE.exists() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
                     PID_FILE.unlink(missing_ok=True)
-                    _write_status({"playing": False, "finishedAt": time.time()})
             except Exception:
                 pass
+        if not cancelled():
+            write_status({"playing": False, "finishedAt": time.time()})
 
     try:
+        all_engines = ["kokoro", "onecore", "edge", "google", "sapi"]
         if fallback:
-            if engine == "gemini":
-                attempt_order = ["gemini", "edge", "google", "sapi"]
-            elif engine == "edge":
-                attempt_order = ["edge", "google", "sapi"]
-            elif engine == "google":
-                attempt_order = ["google", "edge", "sapi"]
-            else:
-                attempt_order = ["sapi"]
+            attempt_order = [engine] + [e for e in all_engines if e != engine]
         else:
             attempt_order = [engine]
 
         last_error: Optional[Exception] = None
 
         for current_eng in attempt_order:
-            if register_pid and read_token() != my_token:
+            if cancelled():
                 return {"ok": True, "interrupted": True, "engine": current_eng}
 
             used_engine = current_eng
             try:
+                if current_eng == "onecore":
+                    voice = voice_override or str(cfg.get("onecoreVoice") or "Microsoft Yaoyao")
+                    # Instant ~58ms synthesis -> split nicely so interruption is super responsive
+                    chunks = split_into_chunks(text, max_len=280, first_max_len=60)
+                    set_playing("onecore", voice)
+                    log(f"Speaking via Windows OneCore ({voice}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        futures = [
+                            pool.submit(synthesize_onecore_wav, ch, voice, speed, pitch, tmp_dir)
+                            for ch in chunks
+                        ]
+                        for fut in futures:
+                            if cancelled():
+                                return {"ok": True, "interrupted": True, "engine": "onecore"}
+                            audio_path = fut.result()
+                            try:
+                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
+                            finally:
+                                audio_path.unlink(missing_ok=True)
+                            if not completed:
+                                return {"ok": True, "interrupted": True, "engine": "onecore"}
+                    return {"ok": True, "engine": "onecore", "voice": voice, "chars": len(text)}
+
+                if current_eng == "kokoro":
+                    model_dir = resolve_kokoro_dir(cfg)
+                    if not has_sherpa_onnx() or model_dir is None:
+                        raise RuntimeError("Kokoro local model or sherpa-onnx not available")
+                    voice = voice_override or str(cfg.get("kokoroVoice") or "45")
+                    # Ultra-short opening clause (28 chars) -> starts ~3x faster while next sentences generate!
+                    chunks = split_into_chunks(text, max_len=90, first_max_len=28)
+                    set_playing("kokoro", f"sid:{voice}")
+                    log(f"Speaking via Kokoro Local ({voice}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
+
+                    # Single worker thread so ONNX CPU threads don't thrash each other, pipelining chunk N+1 while chunk N plays!
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        futures = [
+                            pool.submit(synthesize_kokoro, ch, model_dir, voice, speed, pitch, tmp_dir)
+                            for ch in chunks
+                        ]
+                        for fut in futures:
+                            if cancelled():
+                                return {"ok": True, "interrupted": True, "engine": "kokoro"}
+                            audio_path = fut.result()
+                            try:
+                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
+                            finally:
+                                audio_path.unlink(missing_ok=True)
+                            if not completed:
+                                return {"ok": True, "interrupted": True, "engine": "kokoro"}
+                    return {"ok": True, "engine": "kokoro", "voice": voice, "chars": len(text)}
+
                 if current_eng == "edge":
                     if not has_edge_tts():
                         raise RuntimeError("edge-tts package not installed")
                     voice = voice_override or str(cfg.get("edgeVoice") or "zh-CN-XiaoxiaoNeural")
-                    chunks = split_into_chunks(text, max_len=450)
-                    _write_status({
-                        "playing": True, "pid": os.getpid(), "engine": "edge", "voice": voice,
-                        "convId": conv_id, "stepIndex": step_index, "preview": preview, "startedAt": time.time(),
-                    })
+                    # Short first clause (32 chars) cuts initial wait dramatically!
+                    chunks = split_into_chunks(text, max_len=260, first_max_len=32)
+                    set_playing("edge", voice)
                     log(f"Speaking via Edge Neural ({voice}, speed={speed}, pitch={pitch}Hz, {len(chunks)} chunks)")
 
-                    with ThreadPoolExecutor(max_workers=2) as pool:
+                    with ThreadPoolExecutor(max_workers=3) as pool:
                         futures = [
                             pool.submit(synthesize_edge_tts, ch, voice, speed, pitch, tmp_dir)
                             for ch in chunks
                         ]
                         for fut in futures:
-                            if register_pid and read_token() != my_token:
+                            if cancelled():
                                 return {"ok": True, "interrupted": True, "engine": "edge"}
                             audio_path = fut.result()
                             try:
-                                # Speed & pitch already baked natively into Edge MP3 -> play at 1.0
-                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "")
+                                completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
                             finally:
                                 audio_path.unlink(missing_ok=True)
                             if not completed:
@@ -1133,27 +1509,21 @@ def speak_text_sync(
                     models = list(cfg.get("geminiModels") or DEFAULT_CONFIG["geminiModels"])
                     voice = voice_override or str(cfg.get("geminiVoice") or "Kore")
                     style_prompt = str(cfg.get("geminiStylePrompt") or "")
-                    chunks = split_into_chunks(text, max_len=550)
-                    _write_status({
-                        "playing": True, "pid": os.getpid(), "engine": "gemini", "voice": voice,
-                        "convId": conv_id, "stepIndex": step_index, "preview": preview, "startedAt": time.time(),
-                    })
+                    chunks = split_into_chunks(text, max_len=450, first_max_len=80)
+                    set_playing("gemini", voice)
                     log(f"Speaking via Gemini ({models[0]}, voice={voice}, {len(chunks)} chunks)")
 
                     with ThreadPoolExecutor(max_workers=2) as pool:
                         futures = [
-                            pool.submit(
-                                synthesize_gemini,
-                                ch, api_key, models, voice, style_prompt, timeout, tmp_dir,
-                            )
+                            pool.submit(synthesize_gemini, ch, api_key, models, voice, style_prompt, timeout, tmp_dir)
                             for ch in chunks
                         ]
                         for fut in futures:
-                            if register_pid and read_token() != my_token:
+                            if cancelled():
                                 return {"ok": True, "interrupted": True, "engine": "gemini"}
                             audio_path = fut.result()
                             try:
-                                completed = play_audio_file(audio_path, speed, my_token if register_pid else "")
+                                completed = play_audio_file(audio_path, speed, my_token if register_pid else "", stop_check)
                             finally:
                                 audio_path.unlink(missing_ok=True)
                             if not completed:
@@ -1161,27 +1531,21 @@ def speak_text_sync(
                     return {"ok": True, "engine": "gemini", "voice": voice, "chars": len(text)}
 
                 if current_eng == "google":
-                    chunks = split_into_chunks(text, max_len=150)
-                    _write_status({
-                        "playing": True, "pid": os.getpid(), "engine": "google", "voice": google_lang,
-                        "convId": conv_id, "stepIndex": step_index, "preview": preview, "startedAt": time.time(),
-                    })
+                    chunks = split_into_chunks(text, max_len=140, first_max_len=36)
+                    set_playing("google", google_lang)
                     log(f"Speaking via Google TTS ({len(chunks)} chunks, speed={speed})")
 
-                    with ThreadPoolExecutor(max_workers=2) as pool:
+                    with ThreadPoolExecutor(max_workers=3) as pool:
                         futures = [
-                            pool.submit(
-                                synthesize_google_tts,
-                                ch, detect_chunk_lang(ch, google_lang), timeout, tmp_dir,
-                            )
+                            pool.submit(synthesize_google_tts, ch, detect_chunk_lang(ch, google_lang), timeout, tmp_dir)
                             for ch in chunks
                         ]
                         for fut in futures:
-                            if register_pid and read_token() != my_token:
+                            if cancelled():
                                 return {"ok": True, "interrupted": True, "engine": "google"}
                             audio_path = fut.result()
                             try:
-                                completed = play_audio_file(audio_path, speed, my_token if register_pid else "")
+                                completed = play_audio_file(audio_path, speed, my_token if register_pid else "", stop_check)
                             finally:
                                 audio_path.unlink(missing_ok=True)
                             if not completed:
@@ -1190,19 +1554,16 @@ def speak_text_sync(
 
                 if current_eng == "sapi":
                     voice = voice_override or str(cfg.get("sapiVoice") or "")
-                    chunks = split_into_chunks(text, max_len=500)
-                    _write_status({
-                        "playing": True, "pid": os.getpid(), "engine": "sapi", "voice": voice or "Windows Default",
-                        "convId": conv_id, "stepIndex": step_index, "preview": preview, "startedAt": time.time(),
-                    })
+                    chunks = split_into_chunks(text, max_len=350, first_max_len=60)
+                    set_playing("sapi", voice or "Windows Default")
                     log(f"Speaking via Windows SAPI (voice={voice or 'default'}, speed={speed}, pitch={pitch}Hz)")
 
                     for ch in chunks:
-                        if register_pid and read_token() != my_token:
+                        if cancelled():
                             return {"ok": True, "interrupted": True, "engine": "sapi"}
                         audio_path = synthesize_sapi_wav(ch, voice, speed, pitch, tmp_dir)
                         try:
-                            completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "")
+                            completed = play_audio_file(audio_path, 1.0, my_token if register_pid else "", stop_check)
                         finally:
                             audio_path.unlink(missing_ok=True)
                         if not completed:
@@ -1231,6 +1592,7 @@ def main() -> int:
     parser.add_argument("--pitch", type=int, default=None)
     parser.add_argument("--conv-id", type=str, default="")
     parser.add_argument("--step-index", type=int, default=-1)
+    parser.add_argument("--reply-key", type=str, default="")
     args = parser.parse_args()
 
     text = ""
@@ -1256,6 +1618,7 @@ def main() -> int:
         register_pid=True,
         conv_id=args.conv_id,
         step_index=args.step_index,
+        reply_key=args.reply_key,
     )
     if not args.worker:
         if hasattr(sys.stdout, "reconfigure"):

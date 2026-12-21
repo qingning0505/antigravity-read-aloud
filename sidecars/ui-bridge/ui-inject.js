@@ -1,5 +1,4 @@
 (() => {
-  // Cleanly dispose any previous hot-reloaded instance first
   try {
     globalThis.__raUiInject?.dispose?.();
   } catch {}
@@ -8,26 +7,91 @@
   const BRIDGE_NONCE = "__RA_BRIDGE_NONCE__";
   const STYLE_ID = "ra-ui-inject-style";
 
-  // Capture binding privately and remove global reference so arbitrary page scripts cannot invoke it
   const hostBridge = typeof globalThis[BRIDGE_NAME] === "function" ? globalThis[BRIDGE_NAME] : null;
   try {
     if (hostBridge) delete globalThis[BRIDGE_NAME];
   } catch {}
 
-  const ENGINE_OPTIONS = [
-    { id: "auto", label: "Auto 智能" },
-    { id: "edge", label: "Edge 神经" },
-    { id: "onecore", label: "OneCore 极速" },
-    { id: "kokoro", label: "Kokoro 本地" },
-    { id: "gemini", label: "Gemini 云端" },
-    { id: "google", label: "Google" },
-    { id: "sapi", label: "SAPI" },
-  ];
+  const I18N = {
+    "zh-CN": {
+      title: "语音朗读",
+      readReply: "朗读回复",
+      stopReading: "停止朗读",
+      readAloudMenu: "语音朗读",
+      settings: "朗读设置",
+      playLatest: "朗读最新回复",
+      playClipboard: "朗读剪贴板",
+      floatingWindow: "独立悬浮窗",
+      close: "关闭",
+      engine: "引擎",
+      voice: "音色",
+      googleLang: "语言",
+      preview: "试听当前音色",
+      speed: "语速",
+      pitch: "音高",
+      reset: "点击重置",
+      autoRead: "自动朗读回复",
+      stopOnNewTurn: "新消息自动打断",
+      skipCodeBlocks: "跳过代码块",
+      uiLanguage: "界面语言",
+      langAuto: "自动",
+      auto: "自动",
+      playing: "朗读中",
+      systemDefault: "系统默认",
+      omittedCode: " （此处省略一段代码） ",
+      sampleText: "你好，这是语音朗读试听，当前音色与语速设置已生效。",
+      hintGemini: "请先在侧边栏 Read Aloud 面板填写 GEMINI_API_KEY。",
+      hintKokoro: "未检测到本地 Kokoro 模型，运行时将自动回退。",
+      hintEdge: "未安装 edge-tts，运行时将自动回退到 OneCore。",
+      errSave: "保存失败",
+      errAction: "操作失败",
+    },
+    en: {
+      title: "Read Aloud",
+      readReply: "Read aloud",
+      stopReading: "Stop reading",
+      readAloudMenu: "Read Aloud",
+      settings: "Read Aloud settings",
+      playLatest: "Read latest reply",
+      playClipboard: "Read clipboard",
+      floatingWindow: "Floating window",
+      close: "Close",
+      engine: "Engine",
+      voice: "Voice",
+      googleLang: "Language",
+      preview: "Preview voice",
+      speed: "Speed",
+      pitch: "Pitch",
+      reset: "Click to reset",
+      autoRead: "Auto-read replies",
+      stopOnNewTurn: "Interrupt on send",
+      skipCodeBlocks: "Skip code blocks",
+      uiLanguage: "Language",
+      langAuto: "Auto",
+      auto: "Auto",
+      playing: "Playing",
+      systemDefault: "System default",
+      omittedCode: " (code block omitted) ",
+      sampleText: "Hello, this is a Read Aloud voice preview with your current speed settings.",
+      hintGemini: "Set GEMINI_API_KEY in the Read Aloud side pane first.",
+      hintKokoro: "Local Kokoro model not found; will fall back automatically.",
+      hintEdge: "edge-tts is not installed; will fall back to OneCore.",
+      errSave: "Failed to save",
+      errAction: "Action failed",
+    },
+  };
 
-  const SPEED_PRESETS = [0.85, 1.0, 1.15, 1.35, 1.5];
+  const ENGINES = ["auto", "edge", "onecore", "kokoro", "gemini", "google", "sapi"];
+  const ENGINE_NAMES = {
+    edge: "Edge",
+    onecore: "OneCore",
+    kokoro: "Kokoro",
+    gemini: "Gemini",
+    google: "Google",
+    sapi: "SAPI",
+  };
+  const PITCH_ENGINES = new Set(["edge", "onecore", "sapi"]);
 
-  // Official Google Material Symbols inline SVG paths (viewBox="0 -960 960 960")
-  // Zero external font dependency — never degrades into raw ligature key names!
   const ICON_PATHS = {
     volume_up:
       "M560-131v-82q90-26 145-100t55-168q0-94-55-168T560-749v-82q124 28 202 125.5T840-481q0 127-78 224.5T560-131ZM120-360v-240h160l200-200v640L280-360H120Zm440 40v-322q47 22 73.5 66t26.5 96q0 51-26.5 94.5T560-320ZM400-606l-86 86H200v80h114l86 86v-252Z",
@@ -37,14 +101,14 @@
       "M320-200v-560l440 280-440 280Zm80-280Zm0 134 210-134-210-134v268Z",
     graphic_eq:
       "M280-240v-480h80v480h-80Zm160 160v-800h80v800h-80ZM120-400v-160h80v160h-80Zm480 160v-480h80v480h-80Zm160-160v-160h80v160h-80Z",
-    tune:
-      "M440-120v-240h80v80h320v80H520v80h-80Zm-320-80v-80h240v80H120Zm160-160v-80H120v-80h160v-80h80v240h-80Zm160-80v-80h400v80H440Zm160-160v-240h80v80h160v80H680v80h-80Zm-480-80v-80h400v80H120Z",
     content_paste:
       "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h167q11-35 43-57.5t70-22.5q40 0 71.5 22.5T594-840h166q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560h-80v120H280v-120h-80v560Zm280-560q17 0 28.5-11.5T520-800q0-17-11.5-28.5T480-840q-17 0-28.5 11.5T440-800q0 17 11.5 28.5T480-760Z",
     open_in_new:
       "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z",
     close:
       "m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z",
+    chevron_down:
+      "M480-344 240-584l56-56 184 184 184-184 56 56-240 240Z",
   };
 
   let reqSeq = 1;
@@ -54,15 +118,20 @@
   let popoverEl = null;
   let popoverAnchor = null;
   let noticeText = "";
+  let tooltipEl = null;
+  let tooltipTimer = null;
+  let tooltipOwner = null;
 
   const state = {
     playing: false,
     replyKey: "",
     effectiveEngine: "edge",
+    resolvedLanguage: "",
     kokoroAvailable: false,
     edgeAvailable: true,
     geminiApiKeyConfigured: false,
     config: {
+      language: "auto",
       autoRead: true,
       stopOnNewTurn: true,
       skipCodeBlocks: true,
@@ -79,6 +148,29 @@
     },
     voices: { edge: [], onecore: [], kokoro: [], gemini: [], google: [], sapi: [] },
   };
+
+  function currentLang() {
+    const cfgLang = String(state.config.language || "auto").toLowerCase();
+    if (cfgLang.startsWith("zh")) return "zh-CN";
+    if (cfgLang.startsWith("en")) return "en";
+    if (state.resolvedLanguage) return state.resolvedLanguage;
+    const hostLang = String(document.documentElement.lang || navigator.language || "en").toLowerCase();
+    return hostLang.startsWith("zh") ? "zh-CN" : "en";
+  }
+
+  function t(key) {
+    const lang = currentLang();
+    return I18N[lang]?.[key] || I18N.en[key] || key;
+  }
+
+  function engineLabel(id) {
+    return id === "auto" ? t("auto") : ENGINE_NAMES[id] || id;
+  }
+
+  function voiceDisplayLabel(v) {
+    if (currentLang() === "en" && v.labelEn) return v.labelEn;
+    return v.label || v.id;
+  }
 
   function rpc(method, params = {}) {
     return new Promise((resolve, reject) => {
@@ -112,8 +204,12 @@
     if (className) node.className = className;
     for (const [k, v] of Object.entries(attrs)) {
       if (k === "text") node.textContent = v;
-      else if (k === "title") node.title = v;
-      else node.setAttribute(k, String(v));
+      else if (k === "tip") {
+        node.dataset.raTip = String(v);
+        node.setAttribute("aria-label", String(v));
+      } else {
+        node.setAttribute(k, String(v));
+      }
     }
     return node;
   }
@@ -142,6 +238,59 @@
     if (p) p.setAttribute("d", ICON_PATHS[name] || ICON_PATHS.volume_up);
   }
 
+  // Native Antigravity-style floating tooltip (replaces browser title tooltips)
+  function hideTooltip() {
+    clearTimeout(tooltipTimer);
+    tooltipTimer = null;
+    tooltipOwner = null;
+    if (tooltipEl) {
+      tooltipEl.classList.remove("ra-tip-show");
+    }
+  }
+
+  function showTooltip(target) {
+    const text = target?.dataset?.raTip;
+    if (!text || !target.isConnected) return;
+    if (!tooltipEl) {
+      tooltipEl = el("div", "ra-tooltip", { "data-ra-root": "tooltip", role: "tooltip" });
+      document.body.appendChild(tooltipEl);
+    }
+    tooltipEl.textContent = text;
+    tooltipEl.classList.remove("ra-tip-show");
+    tooltipEl.style.left = "-9999px";
+    tooltipEl.style.top = "-9999px";
+
+    const r = target.getBoundingClientRect();
+    const tr = tooltipEl.getBoundingClientRect();
+    const gap = 7;
+    let left = r.left + r.width / 2 - tr.width / 2;
+    left = Math.max(8, Math.min(window.innerWidth - tr.width - 8, left));
+    let top = r.top - tr.height - gap;
+    if (top < 8) top = r.bottom + gap;
+
+    tooltipEl.style.left = `${Math.round(left)}px`;
+    tooltipEl.style.top = `${Math.round(top)}px`;
+    requestAnimationFrame(() => {
+      if (tooltipOwner === target && tooltipEl) {
+        tooltipEl.classList.add("ra-tip-show");
+      }
+    });
+  }
+
+  function onPointerOver(evt) {
+    const target = evt.target?.closest?.("[data-ra-tip]");
+    if (!target || target === tooltipOwner) return;
+    hideTooltip();
+    tooltipOwner = target;
+    tooltipTimer = setTimeout(() => showTooltip(target), 180);
+  }
+
+  function onPointerOut(evt) {
+    if (!tooltipOwner) return;
+    const related = evt.relatedTarget?.closest?.("[data-ra-tip]");
+    if (related !== tooltipOwner) hideTooltip();
+  }
+
   function injectStyles() {
     document.getElementById(STYLE_ID)?.remove();
     const style = document.createElement("style");
@@ -152,15 +301,15 @@
         flex-shrink: 0;
         pointer-events: none;
       }
-      .ra-reply-btn, .ra-comp-btn {
+      .ra-reply-btn {
         appearance: none;
         border: none;
         background: transparent;
-        color: var(--muted-foreground, rgba(160, 168, 180, 0.85));
-        width: 26px;
-        height: 26px;
+        color: var(--muted-foreground, currentColor);
+        width: 28px;
+        height: 28px;
         padding: 0;
-        border-radius: 6px;
+        border-radius: 9999px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -169,49 +318,123 @@
         transition: background-color 0.14s ease, color 0.14s ease;
         flex-shrink: 0;
       }
-      .ra-reply-btn:hover, .ra-comp-btn:hover {
-        color: var(--foreground, #eef1f6);
-        background: color-mix(in srgb, currentColor 11%, transparent);
+      .ra-reply-btn:hover {
+        color: var(--foreground, currentColor);
+        background: color-mix(in srgb, var(--foreground, currentColor) 8%, transparent);
       }
-      .ra-reply-btn.ra-playing, .ra-comp-btn.ra-playing {
+      .ra-reply-btn.ra-playing {
         color: var(--primary, #4c8bf5);
-        background: color-mix(in srgb, var(--primary, #4c8bf5) 16%, transparent);
+        background: color-mix(in srgb, var(--primary, #4c8bf5) 14%, transparent);
       }
-      .ra-reply-btn.ra-playing .ra-ico, .ra-comp-btn.ra-playing .ra-ico {
-        animation: raPulse 1.25s ease-in-out infinite;
+      .ra-reply-btn.ra-playing .ra-ico {
+        animation: raPulse 1.5s ease-in-out infinite;
       }
       @keyframes raPulse {
-        0%, 100% { opacity: 1; transform: scale(1); }
-        50% { opacity: 0.65; transform: scale(1.1); }
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.45; }
       }
-      .ra-composer-wrap {
+      .ra-composer-pill {
+        display: inline-flex;
+        align-items: center;
+        height: 28px;
+        border-radius: 9999px;
+        margin-left: 2px;
+        color: var(--muted-foreground, currentColor);
+        transition: background-color 0.14s ease, color 0.14s ease;
+        flex-shrink: 0;
+      }
+      .ra-composer-pill.ra-playing {
+        color: var(--primary, #4c8bf5);
+        background: color-mix(in srgb, var(--primary, #4c8bf5) 13%, transparent);
+      }
+      .ra-pill-trigger {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: inherit;
+        height: 28px;
+        padding: 0 6px 0 8px;
+        border-radius: 9999px;
         display: inline-flex;
         align-items: center;
         gap: 2px;
-        margin-left: 2px;
-        padding: 1px 2px;
-        border-radius: 8px;
+        cursor: pointer;
+        transition: background-color 0.14s ease, color 0.14s ease;
       }
-      .ra-comp-btn {
+      .ra-pill-trigger:hover {
+        color: var(--foreground, currentColor);
+        background: color-mix(in srgb, var(--foreground, currentColor) 8%, transparent);
+      }
+      .ra-composer-pill.ra-playing .ra-pill-trigger {
+        padding: 0 7px 0 4px;
+      }
+      .ra-composer-pill.ra-playing .ra-pill-trigger:hover {
+        color: var(--primary, #4c8bf5);
+        background: color-mix(in srgb, var(--primary, #4c8bf5) 12%, transparent);
+      }
+      .ra-pill-stop {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: inherit;
         width: 28px;
         height: 28px;
-        border-radius: 7px;
+        padding: 0;
+        border-radius: 9999px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background-color 0.14s ease;
+      }
+      .ra-composer-pill.ra-playing .ra-pill-stop {
+        display: inline-flex;
+      }
+      .ra-pill-stop:hover {
+        background: color-mix(in srgb, var(--primary, #4c8bf5) 16%, transparent);
+      }
+      .ra-composer-pill.ra-playing .ra-pill-stop .ra-ico {
+        animation: raPulse 1.5s ease-in-out infinite;
+      }
+      .ra-composer-pill.ra-playing .ra-pill-vol {
+        display: none;
+      }
+      .ra-tooltip {
+        position: fixed;
+        z-index: 2147483600;
+        pointer-events: none;
+        padding: 4px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.3;
+        white-space: nowrap;
+        background: var(--foreground, #eef1f6);
+        color: var(--background, #14161a);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+        opacity: 0;
+        transform: translateY(2px);
+        transition: opacity 0.12s ease, transform 0.12s ease;
+      }
+      .ra-tooltip.ra-tip-show {
+        opacity: 1;
+        transform: translateY(0);
       }
       .ra-popover {
         position: fixed;
         z-index: 2147483000;
-        width: 332px;
+        width: 312px;
         max-height: calc(100vh - 24px);
         overflow-y: auto;
         background: var(--card, var(--background, #1b1e24));
         color: var(--foreground, #eceff4);
-        border: 1px solid var(--border, rgba(148, 163, 184, 0.24));
-        border-radius: 12px;
-        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
-        padding: 12px;
+        border: 1px solid var(--card-border, var(--border, rgba(148, 163, 184, 0.2)));
+        border-radius: 16px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+        padding: 14px;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 12px;
         font-family: inherit;
         font-size: 12.5px;
       }
@@ -221,129 +444,242 @@
         justify-content: space-between;
         gap: 8px;
       }
-      .ra-pop-title {
+      .ra-pop-brand {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 7px;
         font-weight: 600;
         font-size: 13px;
+        min-width: 0;
       }
-      .ra-pop-title .ra-ico {
-        color: var(--primary, #4c8bf5);
+      .ra-pop-brand .ra-ico {
+        color: var(--muted-foreground, currentColor);
       }
-      .ra-pop-actions {
-        display: flex;
-        gap: 6px;
-        flex-wrap: wrap;
+      .ra-status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 9999px;
+        background: var(--primary, #4c8bf5);
+        animation: raPulse 1.4s ease-in-out infinite;
       }
-      .ra-pill-btn {
-        appearance: none;
-        border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
-        background: color-mix(in srgb, var(--foreground, #fff) 6%, transparent);
-        color: var(--foreground, #eceff4);
-        border-radius: 8px;
-        padding: 5px 8px;
-        font-size: 11.5px;
+      .ra-head-actions {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 2px;
+      }
+      .ra-icon-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--muted-foreground, currentColor);
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 9999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         cursor: pointer;
-        line-height: 1.2;
+        transition: background-color 0.14s ease, color 0.14s ease;
+        flex-shrink: 0;
       }
-      .ra-pill-btn:hover {
-        border-color: var(--primary, #4c8bf5);
-        background: color-mix(in srgb, var(--primary, #4c8bf5) 14%, transparent);
+      .ra-icon-btn:hover {
+        color: var(--foreground, currentColor);
+        background: color-mix(in srgb, var(--foreground, currentColor) 8%, transparent);
       }
-      .ra-pill-btn.ra-active {
-        background: var(--primary, #4c8bf5);
-        border-color: var(--primary, #4c8bf5);
-        color: #fff;
+      .ra-icon-btn.ra-danger-on {
+        color: var(--error, #ef4444);
+        background: color-mix(in srgb, var(--error, #ef4444) 12%, transparent);
       }
-      .ra-pill-btn.ra-danger {
-        border-color: rgba(239, 68, 68, 0.45);
-        color: #ef4444;
+      .ra-divider {
+        height: 1px;
+        background: var(--card-border, var(--border, rgba(148, 163, 184, 0.16)));
+        margin: -2px 0;
+      }
+      .ra-section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .ra-label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--muted-foreground, #9aa4b2);
+      }
+      .ra-val-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--foreground, #eceff4);
+        font-size: 11.5px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        padding: 1px 5px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .ra-val-btn:hover {
+        background: color-mix(in srgb, var(--foreground, currentColor) 8%, transparent);
       }
       .ra-chip-grid {
         display: flex;
         flex-wrap: wrap;
         gap: 5px;
       }
-      .ra-preset-row {
-        display: flex;
-        gap: 4px;
-        flex-wrap: wrap;
-        margin-top: 3px;
-      }
-      .ra-preset-btn {
+      .ra-chip {
         appearance: none;
         border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
         background: transparent;
         color: var(--muted-foreground, #9aa4b2);
-        border-radius: 6px;
-        padding: 2px 6px;
-        font-size: 10.5px;
+        border-radius: 9999px;
+        padding: 4px 10px;
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.2;
         cursor: pointer;
+        transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
       }
-      .ra-preset-btn:hover, .ra-preset-btn.ra-active {
-        border-color: var(--primary, #4c8bf5);
+      .ra-chip:hover {
         color: var(--foreground, #eceff4);
+        background: color-mix(in srgb, var(--foreground, currentColor) 6%, transparent);
       }
-      .ra-field-label {
-        font-size: 11px;
-        color: var(--muted-foreground, #9aa4b2);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 3px;
+      .ra-chip.ra-active {
+        background: var(--primary, #4c8bf5);
+        border-color: var(--primary, #4c8bf5);
+        color: var(--primary-foreground, #ffffff);
       }
       .ra-hint {
-        font-size: 11px;
-        color: #f59e0b;
-        background: rgba(245, 158, 11, 0.12);
-        border: 1px solid rgba(245, 158, 11, 0.28);
-        border-radius: 7px;
-        padding: 5px 8px;
+        font-size: 11.5px;
+        color: var(--warning, #f59e0b);
+        background: color-mix(in srgb, var(--warning, #f59e0b) 10%, transparent);
+        border-radius: 8px;
+        padding: 6px 9px;
         line-height: 1.4;
       }
+      .ra-voice-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
       .ra-select {
-        width: 100%;
+        flex: 1;
+        min-width: 0;
         background: var(--background, #14161a);
         color: var(--foreground, #eceff4);
-        border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
-        border-radius: 7px;
+        border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+        border-radius: 8px;
         padding: 5px 8px;
         font-size: 12px;
+        font-family: inherit;
         outline: none;
       }
+      .ra-select:focus {
+        border-color: var(--primary, #4c8bf5);
+      }
       .ra-range {
+        -webkit-appearance: none;
+        appearance: none;
         width: 100%;
-        accent-color: var(--primary, #4c8bf5);
+        height: 4px;
+        border-radius: 9999px;
+        background: color-mix(in srgb, var(--foreground, currentColor) 16%, transparent);
+        outline: none;
         cursor: pointer;
       }
-      .ra-toggles {
+      .ra-range::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--primary, #4c8bf5);
+        cursor: pointer;
+        border: none;
+      }
+      .ra-switch-list {
         display: flex;
         flex-direction: column;
-        gap: 6px;
-        padding-top: 2px;
+        gap: 8px;
       }
-      .ra-toggle-row {
+      .ra-switch-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 10px;
         font-size: 12px;
+        color: var(--foreground, #eceff4);
         cursor: pointer;
       }
-      .ra-toggle-row input {
-        accent-color: var(--primary, #4c8bf5);
+      .ra-switch {
+        position: relative;
+        width: 32px;
+        height: 18px;
+        flex-shrink: 0;
+      }
+      .ra-switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+        position: absolute;
+      }
+      .ra-switch-track {
+        position: absolute;
+        inset: 0;
+        border-radius: 9999px;
+        background: color-mix(in srgb, var(--foreground, currentColor) 22%, transparent);
+        transition: background-color 0.16s ease;
+      }
+      .ra-switch-track::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--background, #ffffff);
+        transition: transform 0.16s ease;
+      }
+      .ra-switch input:checked + .ra-switch-track {
+        background: var(--primary, #4c8bf5);
+      }
+      .ra-switch input:checked + .ra-switch-track::after {
+        transform: translateX(14px);
+      }
+      .ra-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11.5px;
+        color: var(--muted-foreground, #9aa4b2);
+      }
+      .ra-seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 9999px;
+        background: color-mix(in srgb, var(--foreground, currentColor) 6%, transparent);
+      }
+      .ra-seg-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--muted-foreground, #9aa4b2);
+        border-radius: 9999px;
+        padding: 2px 8px;
+        font-size: 11px;
         cursor: pointer;
+      }
+      .ra-seg-btn.ra-active {
+        background: var(--background, #14161a);
+        color: var(--foreground, #eceff4);
+        font-weight: 500;
       }
     `;
     document.head.appendChild(style);
   }
-
-  // -------------------------------------------------------------------------
-  // Reply Copy-Button Discovery & Clean Text Extraction
-  // -------------------------------------------------------------------------
 
   function isExcludedButton(btn, ownerResponse) {
     if (!btn) return true;
@@ -366,8 +702,7 @@
       if (/^(?:Copy|复制|複製)$/i.test(s)) return 3;
       if (/^(?:Good response|Bad response|有帮助|无帮助|有幫助|無幫助)$/i.test(s)) return 2;
     }
-    const testId = String(btn.getAttribute("data-testid") || "");
-    if (/copy/i.test(testId)) return 3;
+    if (/copy/i.test(String(btn.getAttribute("data-testid") || ""))) return 3;
     const iconTexts = [...btn.querySelectorAll("span,i")].map((n) => (n.textContent || "").trim());
     if (iconTexts.some((t) => t === "content_copy")) return 3;
     if (iconTexts.some((t) => t === "thumb_up" || t === "thumb_down")) return 2;
@@ -415,8 +750,7 @@
     ].join(",");
     for (const n of clone.querySelectorAll(removeSel)) {
       if (n.tagName === "PRE") {
-        const note = document.createTextNode(" （此处省略一段代码） ");
-        n.replaceWith(note);
+        n.replaceWith(document.createTextNode(t("omittedCode")));
       } else {
         n.remove();
       }
@@ -438,7 +772,6 @@
     const responses = document.querySelectorAll("[data-testid='agent-response']");
     for (const response of responses) {
       if (!response.isConnected) continue;
-      // Fast O(1) skip for responses whose mounted button is still live in the DOM
       if (response.__raBtn && response.__raBtn.isConnected) continue;
 
       const copyBtn = findCopyAnchorForResponse(response);
@@ -450,13 +783,13 @@
         btn = el("button", "ra-reply-btn", {
           type: "button",
           "data-ra-root": "reply-btn",
-          "aria-label": "朗读本条回复",
-          title: "朗读本条回复 (Read Aloud)",
+          tip: t("readReply"),
         });
         btn.appendChild(gIcon("volume_up", 16));
         btn.addEventListener("click", async (evt) => {
           evt.preventDefault();
           evt.stopPropagation();
+          hideTooltip();
           const txt = extractReplyText(response);
           if (!txt) return;
           const rk = makeReplyKey(txt);
@@ -486,16 +819,11 @@
             updatePlayingIndicators();
           }
         });
-
         copyBtn.insertAdjacentElement("afterend", btn);
       }
       response.__raBtn = btn;
     }
   }
-
-  // -------------------------------------------------------------------------
-  // Composer Toolbar Row (Underneath the Input Box)
-  // -------------------------------------------------------------------------
 
   function syncComposerButtons() {
     for (const modelBtn of document.querySelectorAll("[data-testid='model-selector-trigger']")) {
@@ -507,62 +835,50 @@
         anchor = anchor.parentElement;
       }
       const row = anchor.parentElement;
-      if (!row) continue;
+      if (!row || row.querySelector("[data-ra-root='composer-pill']")) continue;
 
-      if (row.querySelector("[data-ra-root='composer-wrap']")) continue;
+      const pill = el("div", "ra-composer-pill", { "data-ra-root": "composer-pill" });
 
-      const wrap = el("div", "ra-composer-wrap", { "data-ra-root": "composer-wrap" });
-
-      const playBtn = el("button", "ra-comp-btn", {
+      const stopBtn = el("button", "ra-pill-stop", {
         type: "button",
-        "data-ra-role": "comp-play",
-        "aria-label": "朗读最新回复 / 停止",
-        title: "朗读最新回复 / 点击停止 (Read Aloud)",
+        "data-ra-role": "comp-stop",
+        tip: t("stopReading"),
       });
-      playBtn.appendChild(gIcon("volume_up", 17));
-      playBtn.addEventListener("click", async (evt) => {
+      stopBtn.appendChild(gIcon("stop_circle", 16));
+      stopBtn.addEventListener("click", async (evt) => {
         evt.preventDefault();
         evt.stopPropagation();
-        if (state.playing) {
-          try { await rpc("stop"); } catch {}
-          state.playing = false;
-          state.replyKey = "";
-          updatePlayingIndicators();
-        } else {
-          try {
-            const res = await rpc("latest");
-            if (res?.ok) {
-              state.playing = true;
-              updatePlayingIndicators();
-            }
-          } catch {}
-        }
+        hideTooltip();
+        try { await rpc("stop"); } catch {}
+        state.playing = false;
+        state.replyKey = "";
+        updatePlayingIndicators();
       });
 
-      const tuneBtn = el("button", "ra-comp-btn", {
+      const menuBtn = el("button", "ra-pill-trigger", {
         type: "button",
-        "data-ra-role": "comp-tune",
-        "aria-label": "语音设置 (引擎 / 语速 / 音高)",
-        title: "语音朗读设置 (Edge / OneCore / Kokoro / Gemini / SAPI)",
+        "data-ra-role": "comp-menu",
+        tip: t("readAloudMenu"),
       });
-      tuneBtn.appendChild(gIcon("tune", 17));
-      tuneBtn.addEventListener("click", (evt) => {
+      const volIco = gIcon("volume_up", 16);
+      volIco.classList.add("ra-pill-vol");
+      menuBtn.appendChild(volIco);
+      menuBtn.appendChild(gIcon("chevron_down", 14));
+      menuBtn.addEventListener("click", (evt) => {
         evt.preventDefault();
         evt.stopPropagation();
-        togglePopover(tuneBtn);
+        hideTooltip();
+        togglePopover(pill);
       });
 
-      wrap.appendChild(playBtn);
-      wrap.appendChild(tuneBtn);
-      anchor.insertAdjacentElement("afterend", wrap);
+      pill.appendChild(stopBtn);
+      pill.appendChild(menuBtn);
+      anchor.insertAdjacentElement("afterend", pill);
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Floating Quick Studio Popover (Above Composer Row)
-  // -------------------------------------------------------------------------
-
   function closePopover() {
+    hideTooltip();
     if (popoverEl) {
       popoverEl.remove();
       popoverEl = null;
@@ -574,6 +890,7 @@
   function applyStatePayload(data) {
     if (!data || typeof data !== "object") return;
     if (data.effectiveEngine) state.effectiveEngine = data.effectiveEngine;
+    if (data.resolvedLanguage) state.resolvedLanguage = data.resolvedLanguage;
     if (typeof data.kokoroAvailable === "boolean") state.kokoroAvailable = data.kokoroAvailable;
     if (typeof data.edgeAvailable === "boolean") state.edgeAvailable = data.edgeAvailable;
     if (typeof data.geminiApiKeyConfigured === "boolean") state.geminiApiKeyConfigured = data.geminiApiKeyConfigured;
@@ -585,42 +902,40 @@
     if (data.voices) state.voices = { ...state.voices, ...data.voices };
   }
 
+  function activeEngineId() {
+    return state.config.engine === "auto" ? state.effectiveEngine : state.config.engine;
+  }
+
   function currentVoiceMeta() {
-    const activeEng = state.config.engine === "auto" ? state.effectiveEngine : state.config.engine;
+    const activeEng = activeEngineId();
     if (activeEng === "edge") {
-      return { label: "Edge 神经语音音色（免费自然）", key: "edgeVoice", list: state.voices.edge || [], val: String(state.config.edgeVoice || "zh-CN-XiaoxiaoNeural") };
+      return { label: t("voice"), key: "edgeVoice", list: state.voices.edge || [], val: String(state.config.edgeVoice || "zh-CN-XiaoxiaoNeural") };
     }
     if (activeEng === "onecore") {
-      return { label: "Windows OneCore 离线音色", key: "onecoreVoice", list: state.voices.onecore || [], val: String(state.config.onecoreVoice || "Microsoft Yaoyao") };
+      return { label: t("voice"), key: "onecoreVoice", list: state.voices.onecore || [], val: String(state.config.onecoreVoice || "Microsoft Yaoyao") };
     }
     if (activeEng === "kokoro") {
-      return { label: "Kokoro 本地神经音色", key: "kokoroVoice", list: state.voices.kokoro || [], val: String(state.config.kokoroVoice || "45") };
+      return { label: t("voice"), key: "kokoroVoice", list: state.voices.kokoro || [], val: String(state.config.kokoroVoice || "45") };
     }
     if (activeEng === "gemini") {
-      return { label: "Gemini Studio 音色（云端按量计费）", key: "geminiVoice", list: state.voices.gemini || [], val: String(state.config.geminiVoice || "Kore") };
+      return { label: t("voice"), key: "geminiVoice", list: state.voices.gemini || [], val: String(state.config.geminiVoice || "Kore") };
     }
     if (activeEng === "google") {
-      return { label: "Google 语言", key: "googleLang", list: state.voices.google || [], val: String(state.config.googleLang || "auto") };
+      return { label: t("googleLang"), key: "googleLang", list: state.voices.google || [], val: String(state.config.googleLang || "auto") };
     }
     return {
-      label: "Windows SAPI 音色",
+      label: t("voice"),
       key: "sapiVoice",
-      list: [{ id: "", label: "系统默认语音" }, ...(state.voices.sapi || [])],
+      list: [{ id: "", label: t("systemDefault") }, ...(state.voices.sapi || [])],
       val: String(state.config.sapiVoice || ""),
     };
   }
 
   function engineHintText() {
     const eng = state.config.engine;
-    if (eng === "gemini" && !state.geminiApiKeyConfigured) {
-      return "尚未配置 GEMINI_API_KEY：请打开侧边栏 Read Aloud 面板填写，否则会自动回退。";
-    }
-    if (eng === "kokoro" && !state.kokoroAvailable) {
-      return "未检测到本地 Kokoro 模型或 sherpa-onnx，运行时将自动回退。";
-    }
-    if (eng === "edge" && !state.edgeAvailable) {
-      return "未安装 edge-tts Python 包，运行时将自动回退到 OneCore 离线语音。";
-    }
+    if (eng === "gemini" && !state.geminiApiKeyConfigured) return t("hintGemini");
+    if (eng === "kokoro" && !state.kokoroAvailable) return t("hintKokoro");
+    if (eng === "edge" && !state.edgeAvailable) return t("hintEdge");
     return noticeText;
   }
 
@@ -631,8 +946,9 @@
       noticeText = "";
       applyStatePayload(res);
     } else if (res?.error) {
-      noticeText = `保存失败：${res.error}`;
+      noticeText = `${t("errSave")}: ${res.error}`;
     }
+    updatePlayingIndicators();
     if (popoverEl && popoverAnchor) renderPopoverContents();
   }
 
@@ -646,157 +962,180 @@
         noticeText = "";
       }
     } catch (err) {
-      noticeText = `操作失败：${err.message}`;
+      noticeText = `${t("errAction")}: ${err.message}`;
       if (popoverEl) renderPopoverContents();
     }
   }
 
   function renderPopoverContents() {
     if (!popoverEl) return;
-    while (popoverEl.firstChild) popoverEl.firstChild.remove();
+    popoverEl.replaceChildren();
 
-    // Header
+    // Header + compact circular icon toolbar
     const head = el("div", "ra-pop-head");
-    const title = el("div", "ra-pop-title");
-    title.appendChild(gIcon("graphic_eq", 16));
-    title.appendChild(el("span", "", { text: `Read Aloud · ${state.effectiveEngine}` }));
-    const closeBtn = el("button", "ra-comp-btn", { type: "button", title: "关闭", "aria-label": "关闭" });
-    closeBtn.appendChild(gIcon("close", 16));
-    closeBtn.addEventListener("click", closePopover);
-    head.appendChild(title);
-    head.appendChild(closeBtn);
-    popoverEl.appendChild(head);
+    const brand = el("div", "ra-pop-brand");
+    brand.appendChild(gIcon("graphic_eq", 16));
+    brand.appendChild(el("span", "", { text: t("title") }));
+    if (state.playing) brand.appendChild(el("span", "ra-status-dot"));
 
-    // Quick actions
-    const actRow = el("div", "ra-pop-actions");
-    const mkAct = (icon, label, cls, onClick) => {
-      const b = el("button", `ra-pill-btn ${cls}`.trim(), { type: "button" });
-      b.appendChild(gIcon(icon, 14));
-      b.appendChild(el("span", "", { text: label }));
-      b.addEventListener("click", onClick);
+    const actions = el("div", "ra-head-actions");
+    const mkIconAct = (icon, tipKey, extraCls, onClick) => {
+      const b = el("button", `ra-icon-btn ${extraCls}`.trim(), { type: "button", tip: t(tipKey) });
+      b.appendChild(gIcon(icon, 16));
+      b.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        hideTooltip();
+        onClick();
+      });
       return b;
     };
-    actRow.appendChild(mkAct("play_arrow", "最新回复", "", () => void runAction("latest")));
-    actRow.appendChild(mkAct("content_paste", "剪贴板", "", () => void runAction("clipboard")));
-    actRow.appendChild(mkAct("stop_circle", "停止", "ra-danger", () => void runAction("stop")));
-    actRow.appendChild(mkAct("open_in_new", "悬浮窗", "", () => void runAction("openGui")));
-    popoverEl.appendChild(actRow);
+    actions.appendChild(mkIconAct("play_arrow", "playLatest", "", () => void runAction("latest")));
+    actions.appendChild(mkIconAct("content_paste", "playClipboard", "", () => void runAction("clipboard")));
+    actions.appendChild(mkIconAct("stop_circle", "stopReading", state.playing ? "ra-danger-on" : "", () => void runAction("stop")));
+    actions.appendChild(mkIconAct("open_in_new", "floatingWindow", "", () => void runAction("openGui")));
+    actions.appendChild(mkIconAct("close", "close", "", closePopover));
 
-    // Engine selector chips (Edge Neural prioritized)
-    const engBlock = el("div");
-    engBlock.appendChild(el("div", "ra-field-label", { text: "语音引擎（默认 Edge 神经 · OneCore 离线兜底）" }));
+    head.append(brand, actions);
+    popoverEl.appendChild(head);
+    popoverEl.appendChild(el("div", "ra-divider"));
+
+    // Engine selector
+    const engSec = el("div", "ra-section");
+    const engLabel = el("div", "ra-label-row");
+    engLabel.appendChild(el("span", "", { text: t("engine") }));
+    if (state.config.engine === "auto") {
+      engLabel.appendChild(el("span", "", { text: engineLabel(state.effectiveEngine) }));
+    }
     const chips = el("div", "ra-chip-grid");
-    for (const opt of ENGINE_OPTIONS) {
-      const b = el("button", `ra-pill-btn ${state.config.engine === opt.id ? "ra-active" : ""}`, {
+    for (const id of ENGINES) {
+      const b = el("button", `ra-chip ${state.config.engine === id ? "ra-active" : ""}`, {
         type: "button",
-        text: opt.label,
+        text: engineLabel(id),
       });
-      b.addEventListener("click", () => void savePatch({ engine: opt.id }));
+      b.addEventListener("click", () => void savePatch({ engine: id }));
       chips.appendChild(b);
     }
-    engBlock.appendChild(chips);
-    popoverEl.appendChild(engBlock);
+    engSec.append(engLabel, chips);
+    popoverEl.appendChild(engSec);
 
     const hint = engineHintText();
-    if (hint) {
-      popoverEl.appendChild(el("div", "ra-hint", { text: hint }));
-    }
+    if (hint) popoverEl.appendChild(el("div", "ra-hint", { text: hint }));
 
-    // Voice selector
+    // Voice selector + inline preview button
     const vm = currentVoiceMeta();
-    const voiceBlock = el("div");
-    voiceBlock.appendChild(el("div", "ra-field-label", { text: vm.label }));
+    const voiceSec = el("div", "ra-section");
+    voiceSec.appendChild(el("div", "ra-label-row", { text: vm.label }));
+    const voiceRow = el("div", "ra-voice-row");
     const sel = el("select", "ra-select");
     for (const v of vm.list) {
       const o = document.createElement("option");
       o.value = v.id;
-      o.textContent = v.label || v.id;
+      o.textContent = voiceDisplayLabel(v);
       if (v.id === vm.val) o.selected = true;
       sel.appendChild(o);
     }
     sel.addEventListener("change", () => void savePatch({ [vm.key]: sel.value }));
-    voiceBlock.appendChild(sel);
-    popoverEl.appendChild(voiceBlock);
+    const prevBtn = mkIconAct("volume_up", "preview", "", () => {
+      void runAction("speak", { text: t("sampleText") });
+    });
+    voiceRow.append(sel, prevBtn);
+    voiceSec.appendChild(voiceRow);
+    popoverEl.appendChild(voiceSec);
 
-    // Speed slider + quick presets
-    const spBlock = el("div");
-    const spHead = el("div", "ra-field-label");
-    spHead.appendChild(el("span", "", { text: "语速 (Speed)" }));
+    // Speed slider
+    const spSec = el("div", "ra-section");
+    const spHead = el("div", "ra-label-row");
+    spHead.appendChild(el("span", "", { text: t("speed") }));
     const curSpeed = Number(state.config.speed || 1);
-    const spVal = el("span", "", { text: `${curSpeed.toFixed(2)}x` });
+    const spVal = el("button", "ra-val-btn", { type: "button", text: `${curSpeed.toFixed(2)}x`, tip: t("reset") });
+    spVal.addEventListener("click", () => void savePatch({ speed: 1.0 }));
     spHead.appendChild(spVal);
     const spRange = el("input", "ra-range", {
       type: "range", min: "0.5", max: "2.0", step: "0.05", value: String(curSpeed),
     });
     spRange.addEventListener("input", () => { spVal.textContent = `${Number(spRange.value).toFixed(2)}x`; });
     spRange.addEventListener("change", () => void savePatch({ speed: Number(spRange.value) }));
-    const presets = el("div", "ra-preset-row");
-    for (const pv of SPEED_PRESETS) {
-      const pb = el("button", `ra-preset-btn ${Math.abs(curSpeed - pv) < 0.02 ? "ra-active" : ""}`, {
+    spSec.append(spHead, spRange);
+    popoverEl.appendChild(spSec);
+
+    // Pitch slider (shown only when active engine supports pitch)
+    if (PITCH_ENGINES.has(activeEngineId())) {
+      const ptSec = el("div", "ra-section");
+      const ptHead = el("div", "ra-label-row");
+      ptHead.appendChild(el("span", "", { text: t("pitch") }));
+      const curPitch = Number(state.config.pitch || 0);
+      const ptVal = el("button", "ra-val-btn", {
         type: "button",
-        text: `${pv}x`,
+        text: `${curPitch >= 0 ? "+" : ""}${curPitch} Hz`,
+        tip: t("reset"),
       });
-      pb.addEventListener("click", () => void savePatch({ speed: pv }));
-      presets.appendChild(pb);
+      ptVal.addEventListener("click", () => void savePatch({ pitch: 0 }));
+      ptHead.appendChild(ptVal);
+      const ptRange = el("input", "ra-range", {
+        type: "range", min: "-50", max: "50", step: "1", value: String(curPitch),
+      });
+      ptRange.addEventListener("input", () => {
+        const v = Number(ptRange.value);
+        ptVal.textContent = `${v >= 0 ? "+" : ""}${v} Hz`;
+      });
+      ptRange.addEventListener("change", () => void savePatch({ pitch: Number(ptRange.value) }));
+      ptSec.append(ptHead, ptRange);
+      popoverEl.appendChild(ptSec);
     }
-    spBlock.appendChild(spHead);
-    spBlock.appendChild(spRange);
-    spBlock.appendChild(presets);
-    popoverEl.appendChild(spBlock);
 
-    // Pitch slider
-    const ptBlock = el("div");
-    const ptHead = el("div", "ra-field-label");
-    ptHead.appendChild(el("span", "", { text: "音高 (Pitch · Edge / OneCore / SAPI)" }));
-    const curPitch = Number(state.config.pitch || 0);
-    const ptVal = el("span", "", { text: `${curPitch >= 0 ? "+" : ""}${curPitch} Hz` });
-    ptHead.appendChild(ptVal);
-    const ptRange = el("input", "ra-range", {
-      type: "range", min: "-50", max: "50", step: "1", value: String(curPitch),
-    });
-    ptRange.addEventListener("input", () => {
-      const v = Number(ptRange.value);
-      ptVal.textContent = `${v >= 0 ? "+" : ""}${v} Hz`;
-    });
-    ptRange.addEventListener("change", () => void savePatch({ pitch: Number(ptRange.value) }));
-    ptBlock.appendChild(ptHead);
-    ptBlock.appendChild(ptRange);
-    popoverEl.appendChild(ptBlock);
+    popoverEl.appendChild(el("div", "ra-divider"));
 
-    // Toggles
-    const toggles = el("div", "ra-toggles");
-    const mkToggle = (label, key) => {
-      const row = el("label", "ra-toggle-row");
-      row.appendChild(el("span", "", { text: label }));
+    // Material pill switches
+    const switches = el("div", "ra-switch-list");
+    const mkSwitch = (labelKey, cfgKey) => {
+      const row = el("label", "ra-switch-row");
+      row.appendChild(el("span", "", { text: t(labelKey) }));
+      const wrap = el("span", "ra-switch");
       const chk = el("input", "", { type: "checkbox" });
-      chk.checked = Boolean(state.config[key]);
-      chk.addEventListener("change", () => void savePatch({ [key]: chk.checked }));
-      row.appendChild(chk);
+      chk.checked = Boolean(state.config[cfgKey]);
+      chk.addEventListener("change", () => void savePatch({ [cfgKey]: chk.checked }));
+      wrap.append(chk, el("span", "ra-switch-track"));
+      row.appendChild(wrap);
       return row;
     };
-    toggles.appendChild(mkToggle("每轮回复结束后自动朗读", "autoRead"));
-    toggles.appendChild(mkToggle("发送新消息自动打断朗读", "stopOnNewTurn"));
-    toggles.appendChild(mkToggle("自动跳过大段代码块", "skipCodeBlocks"));
-    popoverEl.appendChild(toggles);
+    switches.append(
+      mkSwitch("autoRead", "autoRead"),
+      mkSwitch("stopOnNewTurn", "stopOnNewTurn"),
+      mkSwitch("skipCodeBlocks", "skipCodeBlocks"),
+    );
+    popoverEl.appendChild(switches);
 
-    // Preview button
-    const foot = el("div", "ra-pop-actions");
-    const prevBtn = mkAct("volume_up", "试听当前音色", "ra-active", () => {
-      void runAction("speak", { text: "你好，这是 Antigravity 语音朗读试听，当前引擎、语速与音高设置已生效。" });
-    });
-    prevBtn.style.width = "100%";
-    prevBtn.style.justifyContent = "center";
-    foot.appendChild(prevBtn);
+    popoverEl.appendChild(el("div", "ra-divider"));
+
+    // Language footer
+    const foot = el("div", "ra-foot");
+    foot.appendChild(el("span", "", { text: t("uiLanguage") }));
+    const seg = el("div", "ra-seg");
+    const langChoices = [
+      { id: "auto", label: t("langAuto") },
+      { id: "zh-CN", label: "中文" },
+      { id: "en", label: "EN" },
+    ];
+    const curCfgLang = state.config.language || "auto";
+    for (const item of langChoices) {
+      const b = el("button", `ra-seg-btn ${curCfgLang === item.id ? "ra-active" : ""}`, {
+        type: "button",
+        text: item.label,
+      });
+      b.addEventListener("click", () => void savePatch({ language: item.id }));
+      seg.appendChild(b);
+    }
+    foot.appendChild(seg);
     popoverEl.appendChild(foot);
   }
 
-  async function togglePopover(anchorBtn) {
-    if (popoverEl && popoverAnchor === anchorBtn) {
+  async function togglePopover(anchorEl) {
+    if (popoverEl && popoverAnchor === anchorEl) {
       closePopover();
       return;
     }
     closePopover();
-    popoverAnchor = anchorBtn;
+    popoverAnchor = anchorEl;
 
     const data = await rpc("getState", { includeVoices: true }).catch(() => null);
     if (data) applyStatePayload(data);
@@ -805,12 +1144,12 @@
     renderPopoverContents();
     document.body.appendChild(popoverEl);
 
-    const rect = anchorBtn.getBoundingClientRect();
+    const rect = anchorEl.getBoundingClientRect();
     const popRect = popoverEl.getBoundingClientRect();
-    const left = Math.max(12, Math.min(window.innerWidth - popRect.width - 12, rect.left - popRect.width / 2 + rect.width / 2));
+    const left = Math.max(12, Math.min(window.innerWidth - popRect.width - 12, rect.left + rect.width / 2 - popRect.width / 2));
     const top = Math.max(12, Math.min(window.innerHeight - popRect.height - 12, rect.top - popRect.height - 10));
-    popoverEl.style.left = `${left}px`;
-    popoverEl.style.top = `${top}px`;
+    popoverEl.style.left = `${Math.round(left)}px`;
+    popoverEl.style.top = `${Math.round(top)}px`;
   }
 
   function updatePlayingIndicators() {
@@ -818,12 +1157,23 @@
       const isThis = state.playing && state.replyKey && btn.dataset.raReplyKey === state.replyKey;
       btn.classList.toggle("ra-playing", Boolean(isThis));
       setIcon(btn, isThis ? "stop_circle" : "volume_up");
-      btn.title = isThis ? "点击停止朗读" : "朗读本条回复 (Read Aloud)";
+      const tip = isThis ? t("stopReading") : t("readReply");
+      btn.dataset.raTip = tip;
+      btn.setAttribute("aria-label", tip);
     }
-    for (const btn of document.querySelectorAll("button[data-ra-role='comp-play']")) {
-      btn.classList.toggle("ra-playing", Boolean(state.playing));
-      setIcon(btn, state.playing ? "graphic_eq" : "volume_up");
-      btn.title = state.playing ? "正在朗读 · 点击停止" : "朗读最新回复 (Read Aloud)";
+    for (const pill of document.querySelectorAll("[data-ra-root='composer-pill']")) {
+      pill.classList.toggle("ra-playing", Boolean(state.playing));
+      const stopBtn = pill.querySelector("[data-ra-role='comp-stop']");
+      const menuBtn = pill.querySelector("[data-ra-role='comp-menu']");
+      if (stopBtn) {
+        stopBtn.dataset.raTip = t("stopReading");
+        stopBtn.setAttribute("aria-label", t("stopReading"));
+      }
+      if (menuBtn) {
+        const menuTip = state.playing ? t("settings") : t("readAloudMenu");
+        menuBtn.dataset.raTip = menuTip;
+        menuBtn.setAttribute("aria-label", menuTip);
+      }
     }
   }
 
@@ -832,9 +1182,14 @@
     state.playing = Boolean(st.playing);
     state.replyKey = st.replyKey || "";
     if (st.effectiveEngine) state.effectiveEngine = st.effectiveEngine;
+    if (st.language) state.config.language = st.language;
+    if (st.resolvedLanguage) state.resolvedLanguage = st.resolvedLanguage;
     if (typeof st.autoRead === "boolean") state.config.autoRead = st.autoRead;
     if (typeof st.skipCodeBlocks === "boolean") state.config.skipCodeBlocks = st.skipCodeBlocks;
     updatePlayingIndicators();
+    if (popoverEl && !popoverEl.contains(document.activeElement)) {
+      renderPopoverContents();
+    }
   }
 
   function scheduleScan() {
@@ -857,7 +1212,10 @@
   }
 
   function onKeyDown(evt) {
-    if (evt.key === "Escape" && popoverEl) closePopover();
+    if (evt.key === "Escape") {
+      hideTooltip();
+      if (popoverEl) closePopover();
+    }
   }
 
   injectStyles();
@@ -865,25 +1223,34 @@
   observer.observe(document.documentElement || document.body, { childList: true, subtree: true });
   document.addEventListener("click", onDocClick, true);
   document.addEventListener("keydown", onKeyDown, true);
+  document.addEventListener("pointerover", onPointerOver, true);
+  document.addEventListener("pointerout", onPointerOut, true);
+  document.addEventListener("pointerdown", hideTooltip, true);
+  window.addEventListener("scroll", hideTooltip, true);
   scheduleScan();
 
-  // Initial lightweight state fetch
   void rpc("getState", { includeVoices: false }).then((d) => {
     if (d) { applyStatePayload(d); updatePlayingIndicators(); }
   }).catch(() => {});
 
   globalThis.__raUiInject = {
-    version: "2.1.0",
+    version: "2.2.0",
     onReply,
     onStatus,
     rescan: scheduleScan,
     dispose() {
       disposed = true;
       clearTimeout(scanTimer);
+      hideTooltip();
       observer.disconnect();
       document.removeEventListener("click", onDocClick, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerover", onPointerOver, true);
+      document.removeEventListener("pointerout", onPointerOut, true);
+      document.removeEventListener("pointerdown", hideTooltip, true);
+      window.removeEventListener("scroll", hideTooltip, true);
       closePopover();
+      tooltipEl?.remove();
       document.getElementById(STYLE_ID)?.remove();
       for (const n of document.querySelectorAll("[data-ra-root]")) n.remove();
       for (const r of document.querySelectorAll("[data-testid='agent-response']")) {

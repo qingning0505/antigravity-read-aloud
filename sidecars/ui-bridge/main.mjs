@@ -27,6 +27,7 @@ const UI_INJECT_PATH = path.join(__dirname, "ui-inject.js");
 
 const BINDING_NAME = "__raHostBridge";
 const BRIDGE_CONFIG_KEYS = new Set([
+  "language",
   "autoRead",
   "stopOnNewTurn",
   "skipCodeBlocks",
@@ -420,6 +421,8 @@ async function broadcastStatus() {
       engine: st?.playback?.engine || st?.effectiveEngine || "",
       voice: st?.playback?.voice || "",
       effectiveEngine: st?.effectiveEngine || "",
+      language: st?.config?.language || "auto",
+      resolvedLanguage: st?.resolvedLanguage || "",
       autoRead: Boolean(st?.config?.autoRead),
       skipCodeBlocks: Boolean(st?.config?.skipCodeBlocks),
     };

@@ -45,22 +45,23 @@ DAEMON_INFO_FILE = STATE_DIR / "daemon.json"
 LOG_FILE = STATE_DIR / "read_aloud.log"
 
 DEFAULT_KOKORO_CANDIDATES = [
-    r"D:\antigravity-read-aloud\models\kokoro-int8-multi-lang-v1_1",
+    str(PLUGIN_ROOT / "models" / "kokoro-multi-lang-v1_1"),
     str(PLUGIN_ROOT / "models" / "kokoro-int8-multi-lang-v1_1"),
 ]
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "autoRead": True,
     "stopOnNewTurn": True,
-    "engine": "auto",  # auto | onecore | kokoro | edge | gemini | google | sapi
+    "engine": "auto",  # auto | edge | onecore | kokoro | gemini | google | sapi
     "fallbackOnError": True,
-    "kokoroModelDir": DEFAULT_KOKORO_CANDIDATES[0],
+    "kokoroModelDir": "",
     "kokoroVoice": "45",  # sid 45 = zf_078 (natural Mandarin female)
     "onecoreVoice": "Microsoft Yaoyao",
     "edgeVoice": "zh-CN-XiaoxiaoNeural",
     "geminiApiKey": "",
     "geminiModels": [
         "gemini-3.8-flash-tts",
+        "gemini-3.8-flash-lite-tts",
         "gemini-2.5-flash-preview-tts",
     ],
     "geminiVoice": "Kore",
@@ -70,7 +71,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "speed": 1.05,
     "pitch": 0,  # -50 .. +50 Hz
     "skipCodeBlocks": True,
-    "maxChars": 1500,
+    "maxChars": 0,  # 0 = unlimited (read full reply without truncation)
     "minChars": 2,
     "requestTimeoutSeconds": 25,
 }
@@ -244,20 +245,19 @@ def get_gemini_api_key(cfg: dict[str, Any]) -> str:
 
 
 def get_effective_engine(cfg: dict[str, Any]) -> str:
+    """Resolve active engine. Paid cloud Gemini is only used when explicitly selected."""
     eng = str(cfg.get("engine") or "auto").lower().strip()
     if eng == "auto":
-        if get_gemini_api_key(cfg):
-            return "gemini"
-        if has_kokoro_model(cfg):
-            return "kokoro"
-        if os.name == "nt":
-            return "onecore"
         if has_edge_tts():
             return "edge"
+        if os.name == "nt":
+            return "onecore"
+        if has_kokoro_model(cfg):
+            return "kokoro"
         return "google"
-    if eng in ("onecore", "kokoro", "edge", "gemini", "google", "sapi"):
+    if eng in ("edge", "onecore", "kokoro", "gemini", "google", "sapi"):
         return eng
-    return "onecore" if os.name == "nt" else "google"
+    return "edge" if has_edge_tts() else ("onecore" if os.name == "nt" else "google")
 
 
 # ---------------------------------------------------------------------------
@@ -1427,7 +1427,7 @@ def speak_text_sync(
             write_status({"playing": False, "finishedAt": time.time()})
 
     try:
-        all_engines = ["kokoro", "onecore", "edge", "google", "sapi"]
+        all_engines = ["edge", "onecore", "kokoro", "google", "sapi"]
         if fallback:
             attempt_order = [engine] + [e for e in all_engines if e != engine]
         else:

@@ -993,6 +993,12 @@ def clean_markdown_for_speech(text: str, skip_code_blocks: bool = True, max_char
     trunc_note = " 后续内容较长，已自动省略。" if is_zh else " Remaining content omitted."
 
     s = text.replace("\r\n", "\n").replace("\r", "\n")
+    s = re.sub(
+        r"^\s*(?:助手回复|模型回复|Assistant(?:\s+response|\s+reply)?|Model(?:\s+response)?)\s*[:：]?\s*(?:\n+|$)",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    )
     s = re.sub(r"<plugin-card[^>]*>.*?</plugin-card>", "", s, flags=re.DOTALL | re.IGNORECASE)
     s = re.sub(r"</?(?:br|hr|div|span|p|details|summary|sup|sub|img|a)[^>]*>", " ", s, flags=re.IGNORECASE)
 

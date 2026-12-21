@@ -306,8 +306,8 @@
         border: none;
         background: transparent;
         color: var(--muted-foreground, currentColor);
-        width: 28px;
-        height: 28px;
+        width: 24px;
+        height: 24px;
         padding: 0;
         border-radius: 9999px;
         display: inline-flex;
@@ -743,6 +743,13 @@
       "[data-ra-root]",
       "[data-agy-powertools-root]",
       "[data-testid='worked-for-collapsible']",
+      ".sr-only",
+      ".visually-hidden",
+      "[aria-hidden='true']",
+      "[hidden]",
+      "style",
+      "script",
+      "noscript",
       ".google-symbols",
       "button",
       "svg",
@@ -760,7 +767,28 @@
       const raw = (codeEl.textContent || "").trim();
       codeEl.replaceWith(document.createTextNode(raw ? `\`${raw}\`` : ""));
     }
-    return (clone.innerText || clone.textContent || "").replace(/\s+\n/g, "\n").trim();
+    let text = (clone.innerText || clone.textContent || "").replace(/\s+\n/g, "\n").trim();
+    text = text.replace(/^(?:助手回复|模型回复|助手|Assistant(?:\s+response|\s+reply)?|Model(?:\s+response)?)\s*[:：]?\s*(?:\n+|$)/i, "");
+    return text.trim();
+  }
+
+  function matchSiblingButtonMetrics(btn, siblingBtn) {
+    const rect = siblingBtn.getBoundingClientRect();
+    if (rect.width >= 18 && rect.width <= 34) {
+      const size = Math.round(rect.width);
+      btn.style.width = `${size}px`;
+      btn.style.height = `${Math.round(rect.height || size)}px`;
+    }
+    const sibIcon = siblingBtn.querySelector("svg, .google-symbols, span");
+    const svg = btn.querySelector("svg.ra-ico");
+    if (sibIcon && svg) {
+      const ir = sibIcon.getBoundingClientRect();
+      if (ir.width >= 11 && ir.width <= 18) {
+        const icoSize = Math.round(ir.width);
+        svg.setAttribute("width", String(icoSize));
+        svg.setAttribute("height", String(icoSize));
+      }
+    }
   }
 
   function makeReplyKey(text) {
@@ -790,7 +818,8 @@
           "data-ra-root": "reply-btn",
           tip: t("readReply"),
         });
-        btn.appendChild(gIcon("volume_up", 16));
+        btn.appendChild(gIcon("volume_up", 14));
+        matchSiblingButtonMetrics(btn, copyBtn);
         btn.addEventListener("click", async (evt) => {
           evt.preventDefault();
           evt.stopPropagation();

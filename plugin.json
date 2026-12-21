@@ -1,9 +1,11 @@
 {
   "name": "read-aloud",
-  "displayName": "Read Aloud Studio (Edge / OneCore / Kokoro / Gemini)",
-  "description": "Multi-engine Read Aloud plugin for Antigravity with inline Material Symbol reply & composer buttons, MCP App Side Pane, and floating desktop GUI. Defaults to natural Edge Neural TTS with persistent WinRT OneCore offline fallback, optional Kokoro local TTS, Gemini Studio, Google, and SAPI.",
-  "version": "2.1.0",
+  "displayName": "Read Aloud Studio",
+  "description": "Antigravity-native multi-engine Read Aloud plugin with circular reply buttons, unified composer pill, theme-aware MCP Side Pane, floating desktop window, and zh-CN/en i18n. Supports Edge Neural, persistent Windows OneCore, Kokoro local TTS, Gemini Studio, Google, and SAPI.",
+  "version": "2.2.0",
   "logo": "assets/logo.svg",
+  "homepage": "https://github.com/qingning0505/antigravity-read-aloud",
+  "repository": "https://github.com/qingning0505/antigravity-read-aloud",
   "suggestedPrompts": [
     "打开 Read Aloud 语音控制台面板",
     "切换为 Edge 神经语音或 OneCore 离线语音",

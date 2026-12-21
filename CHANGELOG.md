@@ -6,16 +6,22 @@ All notable changes to Antigravity Read Aloud Studio are documented in this file
 
 ### Changed
 - **Antigravity-native UI redesign**:
-  - Per-reply Read Aloud buttons now match Antigravity's circular (`9999px`) action button geometry, muted foreground ink, and circular hover wash.
-  - Replaced the two redundant composer buttons (`volume_up` + `tune`) with a single unified `[volume_up ▾]` dropdown pill that reveals a direct one-click **Stop** button while playing.
+  - Per-reply Read Aloud buttons match Antigravity's circular (`9999px`) action button geometry, muted foreground ink, and circular hover wash.
+  - Replaced the two redundant composer buttons (`volume_up` and `tune`) with a single unified `[volume_up ▾]` dropdown pill that shows a direct one-click **Stop** button while playing.
+  - Replaced unbalanced `play_arrow` icons with `play_circle` to match `stop_circle`, and removed the redundant popover close button (click outside or press `Esc` to dismiss).
   - Replaced OS browser `title` tooltips with instant Antigravity-style floating pill tooltips.
-  - Redesigned the in-page popover and MCP Side Pane with Material pill switches, inline voice preview buttons, concise copy (no redundant parenthetical notes), automatic pitch-slider hiding for engines without pitch support, and full light/dark Antigravity host theme support.
-  - Updated `assets/logo.svg` to neutral Antigravity sidebar icon gray (`#7F858D` / `#9AA0A6` in dark mode).
+  - Redesigned the in-page popover and MCP Side Pane with Material pill switches, inline voice preview buttons, concise copy, automatic pitch-slider hiding for engines without pitch support, and full light and dark Antigravity host theme support.
+  - Updated `assets/logo.svg` to neutral Antigravity sidebar icon gray (`#7F858D` and `#9AA0A6` in dark mode).
   - Aligned the standalone Tkinter floating window with the Antigravity dark palette.
-- **Internationalization (i18n)**:
-  - Added full `zh-CN` / `en` localization across in-page UI, MCP Side Pane, Tkinter GUI, CLI (`--language`), and Markdown speech cleaner (`language: "auto" | "zh-CN" | "en"`).
+- **Speech text cleaning**:
+  - Redesigned `clean_markdown_for_speech()` to strip git commit hashes (such as `0a6749d`), UUIDs, hex color codes, CSS custom properties, CLI commands and flags, function calls, and noisy inline code tokens while keeping human-readable terms and version numbers (`v2.2.0`).
+  - Preserved inline `<code>` boundaries during in-page DOM extraction so clicked replies use the same filter as the `Stop` hook.
+- **Internationalization (i18n) and daemon lifecycle**:
+  - Added full `zh-CN` and `en` localization across the in-page UI, MCP Side Pane, Tkinter GUI, CLI (`--language`), and Markdown speech cleaner (`language: "auto" | "zh-CN" | "en"`).
+  - Fixed language reverting to `auto` after playback by preventing status polls from fabricating `"auto"`, guarding in-flight config patches, and automatically recycling stale `tts_daemon.py` processes after plugin upgrades.
 - **Documentation**:
-  - Rewrote `README.md` (English) and added `README.zh-CN.md`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
+  - Rewrote `README.md` (English) and `README.zh-CN.md` following high-star README, Anthropic documentation, and Diátaxis technical-writing standards.
+  - Added `docs/configuration.md`, `docs/architecture.md`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
 
 ## [2.1.0] - 2026-12-22
 

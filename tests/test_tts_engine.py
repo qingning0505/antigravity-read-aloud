@@ -103,6 +103,77 @@ class MarkdownCleaningAndChunkingTests(unittest.TestCase):
         self.assertNotIn("（）", cleaned)
         self.assertNotIn("()", cleaned)
 
+    def test_strips_leading_assistant_heading_without_eating_real_sentences(self) -> None:
+        self.assertEqual(
+            tts_engine.clean_markdown_for_speech("助手回复\n你好世界", max_chars=0),
+            "你好世界。",
+        )
+        self.assertEqual(
+            tts_engine.clean_markdown_for_speech("助手回复：你好世界", max_chars=0),
+            "你好世界。",
+        )
+        self.assertEqual(
+            tts_engine.clean_markdown_for_speech("Assistant response\nHello world", max_chars=0),
+            "Hello world.",
+        )
+        self.assertEqual(
+            tts_engine.clean_markdown_for_speech("助手回复了这个问题。", max_chars=0),
+            "助手回复了这个问题。",
+        )
+
+    def test_granular_filters_parentheticals_tables_inline_tech_and_urls(self) -> None:
+        md = (
+            "先看正文（这是括号补充说明）以及 (English aside)，链接见 https://example.com/a 和 `0a6749d`。\n"
+            "```python\nx = 1\ny = 2\nprint(x + y)\n```\n"
+            "| 引擎 | 费用 |\n| --- | --- |\n| Edge | 免费 |\n"
+        )
+        # Skip parentheticals and tables while preserving code-block omission notice
+        cleaned_strict = tts_engine.clean_with_config(
+            md,
+            {
+                "skipCodeBlocks": True,
+                "skipInlineTech": True,
+                "skipUrlsAndPaths": True,
+                "skipParentheticals": True,
+                "skipTables": True,
+                "maxChars": 0,
+            },
+        )
+        self.assertNotIn("括号补充说明", cleaned_strict)
+        self.assertNotIn("English aside", cleaned_strict)
+        self.assertNotIn("Edge", cleaned_strict)
+        self.assertNotIn("https://example.com", cleaned_strict)
+        self.assertNotIn("0a6749d", cleaned_strict)
+        self.assertIn("（此处省略一段代码）", cleaned_strict)
+        self.assertNotIn("RACODEONE", cleaned_strict)
+
+        # Consecutive code blocks collapse cleanly even with skip_parentheticals=True
+        multi_code = "示例：\n```py\na=1\nb=2\n```\n```py\nc=3\nd=4\n```\n完成（注）"
+        cleaned_multi = tts_engine.clean_markdown_for_speech(
+            multi_code, skip_code_blocks=True, skip_parentheticals=True, max_chars=0
+        )
+        self.assertIn("（此处省略多段代码）", cleaned_multi)
+        self.assertNotIn("（注）", cleaned_multi)
+
+        # Disabling individual filters keeps their content independently
+        cleaned_open = tts_engine.clean_with_config(
+            md,
+            {
+                "skipCodeBlocks": True,
+                "skipInlineTech": False,
+                "skipUrlsAndPaths": False,
+                "skipParentheticals": False,
+                "skipTables": False,
+                "maxChars": 0,
+            },
+        )
+        self.assertIn("括号补充说明", cleaned_open)
+        self.assertIn("English aside", cleaned_open)
+        self.assertIn("Edge", cleaned_open)
+        self.assertIn("https://example.com/a", cleaned_open)
+        self.assertIn("0a6749d", cleaned_open)
+        self.assertIn("（此处省略一段代码）", cleaned_open)
+
     def test_split_into_chunks_preserves_content(self) -> None:
         text = "第一句很短。第二句稍微长一点，包含逗号和分句，用来测试切分效果。第三句结尾！"
         chunks = tts_engine.split_into_chunks(text, max_len=25, first_max_len=10)
@@ -141,6 +212,18 @@ class AtomicConfigTests(unittest.TestCase):
                 self.assertEqual(c3["language"], "en")
                 c4 = tts_engine.apply_config_patch({"language": "zh"})
                 self.assertEqual(c4["language"], "zh-CN")
+
+                # Granular filter toggles
+                c5 = tts_engine.apply_config_patch({
+                    "skipInlineTech": False,
+                    "skipUrlsAndPaths": False,
+                    "skipParentheticals": True,
+                    "skipTables": True,
+                })
+                self.assertFalse(c5["skipInlineTech"])
+                self.assertFalse(c5["skipUrlsAndPaths"])
+                self.assertTrue(c5["skipParentheticals"])
+                self.assertTrue(c5["skipTables"])
 
 
 class BoundedPrefetchPipelineTests(unittest.TestCase):
@@ -207,6 +290,10 @@ class SecurityAndInjectionTests(unittest.TestCase):
         self.assertIn("composer-pill", ui_src)
         self.assertIn("ra-tooltip", ui_src)
         self.assertIn("configLockUntil", ui_src)
+        self.assertIn("matchSiblingButtonMetrics", ui_src)
+        self.assertIn("[class*='sr-only']", ui_src)
+        self.assertIn("skipParentheticals", ui_src)
+        self.assertIn("skipTables", ui_src)
 
         main_src = (REPO_ROOT / "sidecars" / "ui-bridge" / "main.mjs").read_text(encoding="utf-8")
         self.assertIn("isDaemonStale", main_src)

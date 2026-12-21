@@ -758,6 +758,7 @@
       "[data-agy-powertools-root]",
       "[data-testid='worked-for-collapsible']",
       ".sr-only",
+      "[class*='sr-only']",
       ".visually-hidden",
       "[aria-hidden='true']",
       "[hidden]",
@@ -783,7 +784,7 @@
       codeEl.replaceWith(document.createTextNode(raw ? `\`${raw}\`` : ""));
     }
     let text = (clone.innerText || clone.textContent || "").replace(/\s+\n/g, "\n").trim();
-    text = text.replace(/^(?:助手回复|模型回复|助手|Assistant(?:\s+response|\s+reply)?|Model(?:\s+response)?)\s*[:：]?\s*(?:\n+|$)/i, "");
+    text = text.replace(/^(?:助手回复|模型回复|助手|Assistant(?:\s+response|\s+reply)?|Model(?:\s+response)?)(?:\s*[:：]\s*|\s+|$)/i, "");
     return text.trim();
   }
 
@@ -794,7 +795,7 @@
       btn.style.width = `${size}px`;
       btn.style.height = `${Math.round(rect.height || size)}px`;
     }
-    const sibIcon = siblingBtn.querySelector("svg, .google-symbols, span");
+    const sibIcon = siblingBtn.querySelector("svg") || siblingBtn.querySelector(".google-symbols, [class*='icon']");
     const svg = btn.querySelector("svg.ra-ico");
     if (sibIcon && svg) {
       const ir = sibIcon.getBoundingClientRect();

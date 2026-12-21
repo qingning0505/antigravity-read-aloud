@@ -1044,12 +1044,12 @@ def clean_markdown_for_speech(
     code_one = "（此处省略一段代码）" if is_zh else "(code block omitted)"
     code_many = "（此处省略多段代码）" if is_zh else "(code blocks omitted)"
     trunc_note = " 后续内容较长，已自动省略。" if is_zh else " Remaining content omitted."
-    sentinel_one = "__RA_CODE_ONE__"
-    sentinel_many = "__RA_CODE_MANY__"
+    sentinel_one = "\ue000RACODEONE\ue001"
+    sentinel_many = "\ue000RACODEMANY\ue001"
 
     s = text.replace("\r\n", "\n").replace("\r", "\n")
     s = re.sub(
-        r"^\s*(?:助手回复|模型回复|Assistant(?:\s+response|\s+reply)?|Model(?:\s+response)?)\s*[:：]?\s*(?:\n+|$)",
+        r"^\s*(?:助手回复|模型回复|Assistant(?:\s+response|\s+reply)?|Model(?:\s+response)?)(?:\s*[:：]\s*|\s+|$)",
         "",
         s,
         flags=re.IGNORECASE,
